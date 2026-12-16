@@ -45,6 +45,7 @@ These plugins work best alongside a few Claude Code tweaks. Turn on `ENABLE_TOOL
 | [code-migration](#code-migration)                         | Technical migration skills. First skill migrates extension XML configuration to PHP before Shopware 6.8 removes XML support.             | 🎯 Skills                                           |
 | [plugin-setup](#plugin-setup)                             | Interactive setup skills for dev-tooling and chunkhound-integration. Install alongside a plugin, run setup, uninstall.                   | 🎯 Skills                                           |
 | [shopware-documentation](#shopware-documentation)         | Documentation-surface structuring: size budgets, one subject per file, splitting, and cross-reference integrity, via measurement script. | 🎯 Skills                                           |
+| [sw](#sw)                                                 | Shopware 6 agentic harness: requirements, specs, implementation, verification and documentation. Maintained in sw-ai-sdk-suite.          | 🎯 Skills · 🤖 Agents · 🪝 Hooks                    |
 
 ### dev-tooling
 
@@ -238,6 +239,32 @@ Where does this documentation belong?
 The `structuring-documentation` skill activates automatically. Prerequisites: a Unix-like host (bash and POSIX utilities; present on macOS and Linux). No other plugins required.
 
 See [full documentation](./plugins/shopware-documentation/README.md) for the script modes, budget flags, and scope rules.
+
+### sw
+
+The Shopware 6 agentic harness: `sw-*` skills and sub-agents that carry a feature from briefing through PRD, spec, implementation and verification to documentation. The plugin is developed and released in [ShopwareOpenFoundations/sw-ai-sdk-suite](https://github.com/ShopwareOpenFoundations/sw-ai-sdk-suite); this marketplace installs it from that repository's default branch (`sw-agentic-harness/`).
+
+```bash
+/plugin install sw@shopware-ai-coding-tools
+# Whole team: writes the entry into the committed .claude/settings.json
+claude plugin install sw@shopware-ai-coding-tools --scope project
+```
+
+The plugin cannot ship settings, permission rules or MCP servers, so run the project step once per Shopware project and commit the result:
+
+```bash
+npx -y @shopware-ag/sw-agentic-harness@latest apply --yes --config-only --agent claude-code
+```
+
+```
+Set up the project
+Write a PRD for a wishlist share link from this briefing: <text>
+Feature status
+```
+
+Skills read `/sw:sw-<skill>`; the bare `/sw-<skill>` also works. Codex, GitHub Copilot and Cursor install through the npm installer instead. Report issues in [sw-ai-sdk-suite](https://github.com/ShopwareOpenFoundations/sw-ai-sdk-suite/issues).
+
+See [full documentation](https://github.com/ShopwareOpenFoundations/sw-ai-sdk-suite/blob/master/sw-agentic-harness/README.md) for the project step, scopes and the installer channel.
 
 ## 📦 Agent Skills Export
 

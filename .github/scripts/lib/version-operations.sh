@@ -99,6 +99,15 @@ extract_changelog_version() {
 
 # === PLUGIN DISCOVERY FUNCTIONS ===
 
+# list_local_plugins - List the plugins whose files live in this repository
+# Globals: MARKETPLACE_JSON
+# Output: One plugin name per line, sorted
+# Note: An entry whose source is an object (github, git-subdir, ...) is
+#       versioned in its own repository and is left out.
+list_local_plugins() {
+  jq -r '.plugins[] | select(.source | type == "string") | .name' "$MARKETPLACE_JSON" | sort
+}
+
 # _get_plugin_source_dir - Get the source directory for a plugin
 # Args: plugin_name
 # Globals: REPO_ROOT, MARKETPLACE_JSON

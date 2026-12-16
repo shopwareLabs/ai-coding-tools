@@ -48,7 +48,9 @@ The marketplace configuration acts as a lightweight registry pointing to plugins
 
 **Plugin entry structure (minimal):**
 - `name` (required) - Plugin identifier in kebab-case
-- `source` (required) - Relative path starting with `./`
+- `source` (required) - Relative path starting with `./`, or a `git-subdir` object for a plugin maintained in another repository
+
+**External plugins:** a plugin developed in another repository is listed with a `git-subdir` source (`url`, `path`, optional `ref`/`sha`) plus `description` and `homepage` on the entry, because Claude Code cannot read its `plugin.json` before install. Its versions, skills and CHANGELOG live in that repository: `validate-versions.sh` and `update-versions.sh` skip it (`list_local_plugins`), and only the issue-template plugin dropdown lists it.
 
 **Optional marketplace-level metadata:**
 - `metadata.description` - Marketplace description
