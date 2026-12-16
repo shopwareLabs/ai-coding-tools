@@ -10,6 +10,8 @@
 
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/../../shared/relative_path.sh"
+
 INPUT=$(cat)
 
 # One jq process for the whole input. Every subprocess counts against the hook
@@ -61,8 +63,9 @@ case "$TOOL_NAME" in
             # worktree.useRelativePaths — and the servers refuse an absolute
             # pointer under every container environment. This hook reads no
             # config, so the line names those environments instead of checking
-            # one. Naming the repair here saves the session the refusal
-            # round-trip on its first tool call.
+            # one. Naming the relink here saves the session the refusal
+            # round-trip on its first tool call. It rewrites the ".git" file
+            # only, for the reason the refusal in shared/worktree.sh gives.
             GITDIR_LINE=""
             if [[ -f "${WORKTREE_PATH}/.git" ]]; then
                 # `read` populates the variable and still returns 1 at EOF on a
@@ -73,7 +76,11 @@ case "$TOOL_NAME" in
             fi
             case "$GITDIR_LINE" in
                 "gitdir: /"*)
-                    MESSAGE="${MESSAGE} This worktree's \".git\" file carries an absolute gitdir pointer, which the dev-tooling servers refuse under the docker, docker-compose, vagrant and ddev environments (native accepts it); under those, relink it first with \`git -c worktree.useRelativePaths=true worktree repair \"${WORKTREE_PATH}\"\` (needs git 2.48 or newer)."
+                    GITDIR_TARGET="${GITDIR_LINE#gitdir: }"
+                    CANONICAL_WORKTREE=$(cd "${WORKTREE_PATH}" >/dev/null 2>&1 && pwd -P) || CANONICAL_WORKTREE="${WORKTREE_PATH}"
+                    CANONICAL_GITDIR=$(cd "${GITDIR_TARGET}" >/dev/null 2>&1 && pwd -P) || CANONICAL_GITDIR="${GITDIR_TARGET}"
+                    RELATIVE_GITDIR=$(relative_path_between "${CANONICAL_WORKTREE}" "${CANONICAL_GITDIR}")
+                    MESSAGE="${MESSAGE} This worktree's \".git\" file carries an absolute gitdir pointer, which the dev-tooling servers refuse under the docker, docker-compose, vagrant and ddev environments (native accepts it); under those, relink it first with \`printf 'gitdir: %s\\n' \"${RELATIVE_GITDIR}\" > \"${WORKTREE_PATH}/.git\"\`. Do not use \`git worktree repair\` with worktree.useRelativePaths: it also sets extensions.relativeWorktrees in the repository's config, which tools built on libgit2 cannot open."
                     ;;
             esac
 
