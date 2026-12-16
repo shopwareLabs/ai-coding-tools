@@ -51,9 +51,25 @@
           "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
         },
         "source": {
-          "type": "string",
-          "description": "Relative path to plugin directory (must start with ./)",
-          "pattern": "^\\.\\/.*"
+          "oneOf": [
+            {
+              "type": "string",
+              "description": "Relative path to plugin directory (must start with ./)",
+              "pattern": "^\\.\\/.*"
+            },
+            {
+              "type": "object",
+              "description": "Plugin maintained in a subdirectory of another git repository",
+              "required": ["source", "url", "path"],
+              "properties": {
+                "source": { "const": "git-subdir" },
+                "url": { "type": "string", "description": "Git URL or GitHub owner/repo shorthand" },
+                "path": { "type": "string", "description": "Subdirectory that holds the plugin" },
+                "ref": { "type": "string", "description": "Branch or tag; defaults to the repository's default branch" },
+                "sha": { "type": "string", "pattern": "^[0-9a-f]{40}$", "description": "Full commit SHA to check out" }
+              }
+            }
+          ]
         },
         "description": {
           "type": "string",

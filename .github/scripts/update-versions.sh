@@ -188,9 +188,13 @@ main() {
       log_error "Plugin '$SINGLE_PLUGIN' not found in marketplace.json"
       exit 2
     fi
+    if ! list_local_plugins | grep -qxF "$SINGLE_PLUGIN"; then
+      log_error "Plugin '$SINGLE_PLUGIN' is versioned in its own repository, not here"
+      exit 2
+    fi
     plugins="$SINGLE_PLUGIN"
   else
-    plugins=$(jq -r '.plugins[].name' "$MARKETPLACE_JSON" | sort)
+    plugins=$(list_local_plugins)
   fi
 
   if [ -z "$plugins" ]; then

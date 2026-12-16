@@ -175,9 +175,9 @@ main() {
   check_dependencies
   validate_version_files
 
-  # Get all plugins from marketplace.json
+  # Get the plugins whose files live in this repository
   local plugins
-  plugins=$(jq -r '.plugins[].name' "$MARKETPLACE_JSON" | sort)
+  plugins=$(list_local_plugins)
 
   if [ -z "$plugins" ]; then
     log_error "No plugins found in marketplace.json"
