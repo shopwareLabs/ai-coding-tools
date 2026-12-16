@@ -42,6 +42,8 @@
 set -euo pipefail
 shopt -s inherit_errexit 2>/dev/null || true  # Bash 4.4+
 
+source "$(dirname "${BASH_SOURCE[0]}")/relative_path.sh"
+
 # The launch root is the effective root until a call resolves otherwise.
 WORKTREE_EFFECTIVE_ROOT="${PROJECT_ROOT:-}"
 WORKTREE_ROOT_SOURCE="launch"
@@ -975,9 +977,18 @@ _worktree_validate_root() {
     # module never performs, so the call is refused and the remediation named
     # instead. Under native the command runs on the host, where the pointer
     # resolves.
+    #
+    # The remediation rewrites the ".git" file only, never the back-pointer:
+    # git sets extensions.relativeWorktrees in the repository's config as soon
+    # as it writes a relative back-pointer (`worktree repair` with
+    # worktree.useRelativePaths), and libgit2-based readers such as gitstatusd
+    # refuse to open a repository carrying that extension.
     if [[ "${linkage}" == "absolute" ]] && _env_is_container_environment "${environment}"; then
         worktree_release_owned_temp
-        WORKTREE_VALIDATION_MESSAGE="Refusing to run against \"${root}\": its \".git\" file carries an absolute gitdir pointer, which names a host path that does not exist inside a container. Relink it with \`git -c worktree.useRelativePaths=true worktree repair $(shell_quote_arg "${root}")\`, which needs git 2.48 or newer."
+        local canonical_gitdir relative_gitdir
+        canonical_gitdir=$(cd "${effective_gitdir}" >/dev/null 2>&1 && pwd -P) || canonical_gitdir="${effective_gitdir}"
+        relative_gitdir=$(relative_path_between "${canonical_root}" "${canonical_gitdir}")
+        WORKTREE_VALIDATION_MESSAGE="Refusing to run against \"${root}\": its \".git\" file carries an absolute gitdir pointer, which names a host path that does not exist inside a container. Relink it with \`printf 'gitdir: %s\\n' $(shell_quote_arg "${relative_gitdir}") > $(shell_quote_arg "${root}/.git")\`. Do not use \`git worktree repair\` with worktree.useRelativePaths: it also sets extensions.relativeWorktrees in the repository's config, which tools built on libgit2 cannot open."
         return 1
     fi
 

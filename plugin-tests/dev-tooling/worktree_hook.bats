@@ -69,14 +69,41 @@ _enter_input() {
     assert_output --partial "js-storefront-tooling"
 }
 
-@test "EnterWorktree on an absolute-linkage worktree names the repair command" {
+@test "EnterWorktree on an absolute-linkage worktree names the relink command" {
     local wt="${BATS_TEST_TMPDIR}/wt-abs"
-    mkdir -p "${wt}"
-    printf 'gitdir: /somewhere/.git/worktrees/wt-abs\n' > "${wt}/.git"
+    mkdir -p "${wt}" "${BATS_TEST_TMPDIR}/repo/.git/worktrees/wt-abs"
+    printf 'gitdir: %s\n' "${BATS_TEST_TMPDIR}/repo/.git/worktrees/wt-abs" > "${wt}/.git"
     _run_hook_and_decode_context "$(_enter_input "${wt}" "${wt}")"
     assert_success
     assert_output --partial "carries an absolute gitdir pointer"
-    assert_output --partial "git -c worktree.useRelativePaths=true worktree repair \"${wt}\""
+    assert_output --partial "relink it first with \`printf 'gitdir: %s\\n' \"../repo/.git/worktrees/wt-abs\" > \"${wt}/.git\"\`"
+    refute_output --partial "git -c worktree.useRelativePaths=true worktree repair"
+}
+
+# The named relink is run as given against a real worktree: git still reads it,
+# and the repository config stays free of extensions.relativeWorktrees, which
+# libgit2-based readers such as gitstatusd refuse.
+@test "EnterWorktree names a relink that git accepts and that sets no repository extension" {
+    export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+    local repo="${BATS_TEST_TMPDIR}/repo" wt="${BATS_TEST_TMPDIR}/wt-real"
+    git init -q "${repo}"
+    git -C "${repo}" -c user.email=test@example.com -c user.name=Test commit -q --allow-empty -m seed
+    git -C "${repo}" worktree add -q "${wt}" -b wt-real-branch
+    printf 'gitdir: %s\n' "$(git -C "${wt}" rev-parse --absolute-git-dir)" > "${wt}/.git"
+
+    _run_hook_and_decode_context "$(_enter_input "${wt}" "${wt}")"
+    assert_success
+    local relink="${output#*relink it first with \`}"
+    relink="${relink%%\`*}"
+
+    bash -c "${relink}"
+
+    run cat "${wt}/.git"
+    assert_output "gitdir: ../repo/.git/worktrees/wt-real"
+    run git -C "${wt}" rev-parse --abbrev-ref HEAD
+    assert_output "wt-real-branch"
+    run git -C "${repo}" config --get extensions.relativeWorktrees
+    assert_failure
 }
 
 # The servers accept an absolute gitdir under native; only the container
@@ -91,7 +118,7 @@ _enter_input() {
     refute_output --partial "in every environment"
 }
 
-@test "EnterWorktree names the repair command when the .git file has no trailing newline" {
+@test "EnterWorktree names the relink command when the .git file has no trailing newline" {
     # `read` populates the variable and still returns 1 at EOF on a final line
     # without a newline; a guard that clears the variable on that status drops
     # the hint for exactly the file a hand-written tool produces.
@@ -103,24 +130,24 @@ _enter_input() {
     assert_output --partial "carries an absolute gitdir pointer"
 }
 
-@test "EnterWorktree quotes a repair path carrying a space" {
+@test "EnterWorktree quotes a relink path carrying a space" {
     local wt="${BATS_TEST_TMPDIR}/wt abs"
     mkdir -p "${wt}"
     printf 'gitdir: /somewhere/.git/worktrees/wt-abs\n' > "${wt}/.git"
     _run_hook_and_decode_context "$(_enter_input "${wt}" "${wt}")"
     assert_success
     # The named command must survive copy-paste as ONE argument.
-    assert_output --partial "worktree repair \"${wt}\""
+    assert_output --partial "> \"${wt}/.git\""
 }
 
-@test "EnterWorktree on a relative-linkage worktree carries no repair command" {
+@test "EnterWorktree on a relative-linkage worktree carries no relink command" {
     local wt="${BATS_TEST_TMPDIR}/wt-rel"
     mkdir -p "${wt}"
     printf 'gitdir: ../../../.git/worktrees/wt-rel\n' > "${wt}/.git"
     _run_hook_and_decode_context "$(_enter_input "${wt}" "${wt}")"
     assert_success
     assert_output --partial "Worktree entered: ${wt}"
-    refute_output --partial "worktree repair"
+    refute_output --partial "relink it first"
 }
 
 @test "EnterWorktree with a worktree path carries the baseRef warning" {

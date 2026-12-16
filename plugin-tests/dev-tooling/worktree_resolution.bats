@@ -1055,8 +1055,35 @@ _worktree_gitdir_absolute() {
         run _resolve_and_report "{\"project_root\":\"${WORKTREE_IN_ROOT}\"}"
         assert_failure
         assert_output --partial "carries an absolute gitdir pointer, which names a host path that does not exist inside a container"
-        assert_output --partial "git -c worktree.useRelativePaths=true worktree repair \"${WORKTREE_IN_ROOT}\""
+        assert_output --partial "Relink it with \`printf 'gitdir: %s\\n' \"../../../.git/worktrees/in-root\" > \"${WORKTREE_IN_ROOT}/.git\"\`"
+        refute_output --partial "git -c worktree.useRelativePaths=true worktree repair"
     done
+}
+
+# The named relink is run as given: the worktree it leaves passes validation in
+# a container, and the repository config stays free of
+# extensions.relativeWorktrees, which libgit2-based readers refuse.
+@test "the relink an absolutely linked worktree's refusal names is accepted and sets no repository extension" {
+    _worktree_gitdir_absolute "${WORKTREE_IN_ROOT}"
+    _write_launch_environment docker
+    LINT_ENV="docker"
+    stub_worktree_probe pass
+
+    run _resolve_and_report "{\"project_root\":\"${WORKTREE_IN_ROOT}\"}"
+    assert_failure
+    local relink="${output#*Relink it with \`}"
+    relink="${relink%%\`*}"
+
+    bash -c "${relink}"
+
+    run _resolve_and_report "{\"project_root\":\"${WORKTREE_IN_ROOT}\"}"
+    assert_success
+    assert_output "${WORKTREE_IN_ROOT}|call"
+    run git -C "${LAUNCH_ROOT}" config --get extensions.relativeWorktrees
+    assert_failure
+    run git -C "${WORKTREE_IN_ROOT}" rev-parse --abbrev-ref HEAD
+    assert_success
+    assert_output "wt-in-root-branch"
 }
 
 # --- Charset refusals ---
