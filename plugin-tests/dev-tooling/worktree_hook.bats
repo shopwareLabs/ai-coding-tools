@@ -132,12 +132,41 @@ _enter_input() {
 
 @test "EnterWorktree quotes a relink path carrying a space" {
     local wt="${BATS_TEST_TMPDIR}/wt abs"
-    mkdir -p "${wt}"
-    printf 'gitdir: /somewhere/.git/worktrees/wt-abs\n' > "${wt}/.git"
+    mkdir -p "${wt}" "${BATS_TEST_TMPDIR}/repo/.git/worktrees/wt-abs"
+    printf 'gitdir: %s\n' "${BATS_TEST_TMPDIR}/repo/.git/worktrees/wt-abs" > "${wt}/.git"
     _run_hook_and_decode_context "$(_enter_input "${wt}" "${wt}")"
     assert_success
     # The named command must survive copy-paste as ONE argument.
     assert_output --partial "> \"${wt}/.git\""
+}
+
+# A path carrying a substitution must not run when the agent pastes the relink.
+@test "EnterWorktree escapes a substitution in the relink path" {
+    local wt="${BATS_TEST_TMPDIR}/wt\$(touch pwned)"
+    mkdir -p "${wt}" "${BATS_TEST_TMPDIR}/repo/.git/worktrees/wt-sub"
+    printf 'gitdir: %s\n' "${BATS_TEST_TMPDIR}/repo/.git/worktrees/wt-sub" > "${wt}/.git"
+    _run_hook_and_decode_context "$(_enter_input "${wt}" "${wt}")"
+    assert_success
+    local relink="${output#*relink it first with \`}"
+    relink="${relink%%\`*}"
+
+    (cd "${BATS_TEST_TMPDIR}" && bash -c "${relink}")
+
+    [[ ! -e "${BATS_TEST_TMPDIR}/pwned" ]]
+    run cat "${wt}/.git"
+    assert_output "gitdir: ../repo/.git/worktrees/wt-sub"
+}
+
+# A pointer to a missing git directory has nothing a relink could point at.
+@test "EnterWorktree names no relink when the absolute gitdir target does not exist" {
+    local wt="${BATS_TEST_TMPDIR}/wt-missing"
+    mkdir -p "${wt}"
+    printf 'gitdir: %s\n' "${BATS_TEST_TMPDIR}/nowhere/.git/worktrees/wt-missing" > "${wt}/.git"
+    _run_hook_and_decode_context "$(_enter_input "${wt}" "${wt}")"
+    assert_success
+    assert_output --partial "carries an absolute gitdir pointer"
+    assert_output --partial "does not exist, so no relink applies"
+    refute_output --partial "relink it first"
 }
 
 @test "EnterWorktree on a relative-linkage worktree carries no relink command" {
@@ -147,7 +176,8 @@ _enter_input() {
     _run_hook_and_decode_context "$(_enter_input "${wt}" "${wt}")"
     assert_success
     assert_output --partial "Worktree entered: ${wt}"
-    refute_output --partial "relink it first"
+    refute_output --partial "carries an absolute gitdir pointer"
+    refute_output --partial "relink"
 }
 
 @test "EnterWorktree with a worktree path carries the baseRef warning" {
