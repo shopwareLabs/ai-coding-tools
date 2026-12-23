@@ -2,7 +2,7 @@
 # Symfony console command tool implementation for MCP server
 
 set -euo pipefail
-shopt -s inherit_errexit 2>/dev/null || true  # Bash 4.4+
+shopt -s inherit_errexit
 
 # _refuse_linebreak_args <json args>
 # A line break inside a string value bypasses the downstream shell-hostile-char
@@ -48,7 +48,8 @@ _console_resolve_output_file() {
     # still the directory the server process was started in, which need not be
     # the project root at all — the same divergence the native wrapper stopped
     # relying on. CHANGELOG 3.19.0 states the project root as this parameter's
-    # contract, and worktree_enter has already run by the time this is called.
+    # contract, and the before-tool hook has resolved that root before the tool
+    # runs.
     local resolved="${value}"
     if [[ "${resolved}" != /* ]]; then
         resolved="${WORKTREE_EFFECTIVE_ROOT}/${resolved}"
@@ -126,16 +127,16 @@ _console_run_to_file() {
 
     log "INFO" "Executing: ${wrapped}"
 
-    local tmp
-    if ! tmp=$(mktemp "${target}.XXXXXX"); then
-        printf '%s\n' "Refusing to run: could not create a temporary file next to \"output_file\": ${target}"
+    # In the per-call directory, which the SDK removes when the call ends.
+    local err_file
+    if ! err_file=$(call_temp_file console-stderr); then
+        printf '%s\n' "${err_file}"
         return 1
     fi
 
-    local err_file
-    if ! err_file=$(mktemp); then
-        rm -f -- "${tmp}"
-        printf '%s\n' "Refusing to run: could not create a temporary file for the command's stderr."
+    local tmp
+    if ! tmp=$(mktemp "${target}.XXXXXX"); then
+        printf '%s\n' "Refusing to run: could not create a temporary file next to \"output_file\": ${target}"
         return 1
     fi
 
@@ -154,7 +155,6 @@ _console_run_to_file() {
 
     local stderr_text
     stderr_text=$(_filter_env_noise < "${err_file}")
-    rm -f -- "${err_file}"
 
     log "INFO" "Command exit code: ${exit_code}"
 
@@ -208,7 +208,7 @@ tool_console_run() {
     # The banner is safe ahead of the "output_file" route: _console_run_to_file
     # redirects the wrapped command's own stdout into the target file, so
     # nothing written to this function's stdout can reach it.
-    worktree_enter "${args}" || return 1
+    worktree_root_banner
 
     _refuse_linebreak_args "${args}" || return 1
 
@@ -312,7 +312,7 @@ tool_console_run() {
     flags+=("$(shell_quote_arg "${command}")")
 
     local a
-    for a in "${arg_array[@]+"${arg_array[@]}"}"; do
+    for a in "${arg_array[@]}"; do
         flags+=("$(shell_quote_arg "${a}")")
     done
 
@@ -344,6 +344,9 @@ tool_console_run() {
             value_type=$(echo "${options_json}" | jq -r --arg k "${key}" '.[$k] | type')
             quoted_key=$(shell_quote_arg "${key}")
 
+            # No arm for any other type: the SDK validates "options" against
+            # its oneOf in tools.json before the tool runs, so only these three
+            # reach here, and an array holds only strings and numbers.
             case "${value_type}" in
                 boolean)
                     # Boolean true = --flag, false = skip
@@ -357,12 +360,6 @@ tool_console_run() {
                     flags+=("--${quoted_key}=$(shell_quote_arg "${value}")")
                     ;;
                 array)
-                    local element_type
-                    element_type=$(echo "${options_json}" | jq -r --arg k "${key}" '[.[$k][] | type | select(. != "string" and . != "number")] | first // empty')
-                    if [[ -n "${element_type}" ]]; then
-                        printf '%s\n' "Refusing to run: console option \"${key}\" holds a ${element_type} element; an array value may hold only strings and numbers."
-                        return 1
-                    fi
                     local arr_val
                     while IFS= read -r arr_val; do
                         if ! guard=$(assert_no_shell_hostile_chars "console option value" "${arr_val}"); then
@@ -371,11 +368,6 @@ tool_console_run() {
                         fi
                         flags+=("--${quoted_key}=$(shell_quote_arg "${arr_val}")")
                     done < <(echo "${options_json}" | jq -r --arg k "${key}" '.[$k][]' 2>/dev/null)
-                    ;;
-                *)
-                    # The vendored validator does not enforce the oneOf on "options".
-                    printf '%s\n' "Refusing to run: console option \"${key}\" has type ${value_type}; only boolean, string and array values are allowed."
-                    return 1
                     ;;
             esac
         done < <(echo "${options_json}" | jq -r 'keys[]' 2>/dev/null)
@@ -428,7 +420,7 @@ tool_console_list() {
 
     # The banner is safe ahead of the "llm" route: that route parses raw_output,
     # captured from exec_command, and never reads this function's stdout.
-    worktree_enter "${args}" || return 1
+    worktree_root_banner
 
     _refuse_linebreak_args "${args}" || return 1
 

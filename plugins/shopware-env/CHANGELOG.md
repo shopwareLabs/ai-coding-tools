@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Cancelling a tool call signals the command running inside the container or VM.** For `docker`, `docker-compose`, `ddev` and `vagrant`, the shared wrappers write the call's cancel record to `MCP_CALL_TMPDIR/cancel-target` and embed a per-call PID capture in the remote command, and `server.sh` registers a `tool_<name>_cancel` hook for every declared lifecycle tool. When the client sends `notifications/cancelled`, the hook signals the recorded remote process group — TERM, a bounded wait, then KILL — targeting a command `docker exec`, `ddev exec` or `vagrant ssh` left running after its host client dies. `native` calls are unchanged because the SDK already stops their host process group. `docker` and `docker-compose` were verified end to end against a throwaway container; `ddev` and `vagrant` were implemented from their CLI contracts and not probed end to end.
+
+### Changed
+- **Under `ddev`, every wrapped command runs as `ddev exec --raw -d "<workdir>" -- bash -c '<script>'`.** The script carries the per-call cancellation PID capture and the resolved workdir is always named with `-d`; the `ddev composer` shortcut is replaced by running `composer` in the same directory. The ddev metacharacter refusal in `assert_no_shell_hostile_chars` is unchanged.
+- **`shared/mcpserver_core.sh` moves to bash-mcp-sdk v7.0.0**, up from v5.1.0, via `.github/scripts/vendor-mcp-sdk.sh` at the release pinned in the repository-level `.mcp-sdk.lock`.
+
+### Fixed
+- **A tool result larger than the operating system's argument limit no longer fails.** The handler passed the result to `jq` as a command-line argument, so a result of a few megabytes made `jq` fail with `Argument list too long` and the call produced no result. The result now goes to `jq` on stdin.
+- **A log file that cannot be written no longer ends the server.** The handler prints `mcp: cannot write log file <path>` to stderr and keeps serving; `MCP_EXTRA_LOG_FILE` is handled the same way. A newline in a logged message is written as `\n`, so each message stays on one log line.
+
+### BREAKING CHANGE
+- **The vendored handler's startup floor rises from bash 4.1 to bash 5.1.** Under an older bash the `lifecycle-tooling` MCP server refuses to start and prints `bash-mcp-sdk: bash 5.1 or newer is required; this shell reports <version>.` with the platform's install hint. The jq 1.7 floor is unchanged.
+- **A successful tool result carries the tool's stdout alone.** The vendored handler kept a successful tool's stderr in the result; it now logs non-empty stderr at `WARN` as `Tool <name> wrote to stderr: <stderr text>`. A failing tool's result carries both streams, its stdout before stderr with one newline between them. A tool that wants a message in a successful response writes it to stdout.
+
 ## [1.4.1] - 2026-10-07
 
 ### Changed

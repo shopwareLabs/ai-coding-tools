@@ -122,14 +122,6 @@ bats_test_function --description "phpunit: path containing an interior line brea
 bats_test_function --description "phpunit: config containing a trailing line break is refused" \
     -- phpunit_refuses_linebreak "{\"config\":\"phpunit.xml\\n\"}"
 
-# --- Malformed top-level arguments are refused, not silently defaulted ---
-
-@test "phpunit: malformed top-level JSON is refused rather than defaulting silently" {
-    run tool_phpunit_run '{not valid json'
-    assert_failure
-    assert_output --partial 'Refusing to run: the tool call'"'"'s own arguments do not parse as a JSON object, so "project_root" could not be read from them.'
-}
-
 # --- Coverage formats ---
 
 @test "phpunit: coverage=true with default format adds --coverage-text" {

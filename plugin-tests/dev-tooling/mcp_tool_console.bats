@@ -8,6 +8,10 @@ PLUGIN_DIR="${REPO_ROOT}/plugins/dev-tooling"
 
 setup() {
     setup_php_mcp_env "${PLUGIN_DIR}" "${PLUGIN_DIR}/mcp-server-php/lib/console.sh"
+    # The per-call directory the SDK gives every tool call; the output_file
+    # route keeps the command's stderr there.
+    export MCP_CALL_TMPDIR="${BATS_TEST_TMPDIR}/call-tmp"
+    mkdir -p "${MCP_CALL_TMPDIR}"
 }
 
 teardown() {
@@ -211,19 +215,18 @@ _validate_console_run() {
     assert_output --partial -- '--"tag"="my tag"'
 }
 
-@test "console: array option holding a null element is refused naming the key" {
-    run tool_console_run '{"command":"cache:clear","options":{"tag":["ok",null]}}'
+@test "console schema: validation rejects an array option holding a null element" {
+    run _validate_console_run '{"command":"cache:clear","options":{"tag":["ok",null]}}'
     assert_failure
-    assert_output --partial 'console option "tag" holds a null element'
-    refute_output --partial "bin/console"
+    assert_output --partial 'options.tag=["ok",null]'
+    assert_output --partial "oneOf"
 }
 
-# The vendored validator does not enforce the oneOf on "options", so the tool refuses other types.
-@test "console: a number option value is refused naming the key and type" {
-    run tool_console_run '{"command":"cache:clear","options":{"limit":5}}'
+@test "console schema: validation rejects a number option value" {
+    run _validate_console_run '{"command":"cache:clear","options":{"limit":5}}'
     assert_failure
-    assert_output --partial 'Refusing to run: console option "limit" has type number'
-    refute_output --partial "bin/console"
+    assert_output --partial "options.limit=5"
+    assert_output --partial "oneOf"
 }
 
 # --- Values that cannot be quoted safely are refused ---
@@ -265,14 +268,6 @@ bats_test_function --description "console: env containing a trailing line break 
 bats_test_function --description "console: option name containing a line break is refused" \
     -- console_refuses_linebreak "{\"command\":\"cache:clear\",\"options\":{\"bad\\nkey\":\"x\"}}"
 
-# --- Malformed top-level arguments are refused, not silently defaulted ---
-
-@test "console: malformed top-level JSON is refused rather than defaulting silently" {
-    run tool_console_run '{not valid json'
-    assert_failure
-    assert_output --partial 'Refusing to run: the tool call'"'"'s own arguments do not parse as a JSON object, so "project_root" could not be read from them.'
-}
-
 # --- output_file: stdout captured to a file ---
 
 @test "console: output_file receives the command's stdout verbatim" {
@@ -311,6 +306,39 @@ bats_test_function --description "console: option name containing a line break i
     assert_output --partial "real warning"
     refute_output --partial "Step Debug"
 }
+@test "console: output_file under docker records the cancel target and runs the wrapped command" {
+    local bin_dir="${BATS_TEST_TMPDIR}/bin"
+    mkdir -p "${bin_dir}"
+    local log="${BATS_TEST_TMPDIR}/docker-call.log"
+    cat > "${bin_dir}/docker" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" > "${FAKE_DOCKER_LOG}"
+printf 'container-output\n'
+STUB
+    chmod +x "${bin_dir}/docker"
+    PATH="${bin_dir}:${PATH}"
+    export FAKE_DOCKER_LOG="${log}"
+
+    LINT_ENV="docker"
+    DOCKER_CONTAINER="web"
+    LINT_WORKDIR="/var/www/html"
+    local target="${BATS_TEST_TMPDIR}/dump.txt"
+
+    run tool_console_run "{\"command\":\"debug:container\",\"output_file\":\"${target}\"}"
+    assert_success
+
+    run cat "${target}"
+    assert_output "container-output"
+
+    run cat "${log}"
+    assert_output --partial "exec -i web bash -c"
+    assert_output --partial 'echo $$ > /tmp/mcp-cancel-'
+
+    local -a fields=()
+    mapfile -d '' -t fields < "${MCP_CALL_TMPDIR}/cancel-target"
+    assert_equal "${fields[0]}" "docker"
+    assert_equal "${fields[1]}" "web"
+}
 
 @test "console: an existing regular output_file is overwritten on success" {
     local target="${BATS_TEST_TMPDIR}/dump.txt"
@@ -341,6 +369,18 @@ bats_test_function --description "console: option name containing a line break i
     assert_failure 3
     run ls "${dir}"
     assert_output "dump.txt"
+}
+
+@test "console: output_file outside a tool call is refused before anything is written beside the target" {
+    unset MCP_CALL_TMPDIR
+    local dir="${BATS_TEST_TMPDIR}/cap"
+    mkdir -p "${dir}"
+    _stub_wrapped_command 'printf "payload\n"'
+    run tool_console_run "{\"command\":\"debug:container\",\"output_file\":\"${dir}/dump.txt\"}"
+    assert_failure
+    assert_output --partial "MCP_CALL_TMPDIR is not set"
+    run ls -A "${dir}"
+    assert_output ""
 }
 
 @test "console: a failed command returns its stdout in the response" {
@@ -467,7 +507,7 @@ _stub_compose_resolution() {
     LINT_ENV="docker-compose"
     run tool_console_run '{"command":"cache:clear","feature_all":"major"}'
     assert_success
-    assert_output --partial "bash -c 'cd /var/www/html && FEATURE_ALL=major bin/console \"cache:clear\"'"
+    assert_output --partial "cd /var/www/html && FEATURE_ALL=major bin/console \"cache:clear\"'"
 }
 
 @test "console: feature_all absent leaves the command free of FEATURE_ALL" {
@@ -524,12 +564,6 @@ _stub_compose_resolution() {
     run tool_console_list "{\"format\":\"json\\n\"}"
     assert_failure
     assert_output --partial "Refusing to run: arguments contain a line break, which cannot be embedded in a single command."
-}
-
-@test "console list: malformed top-level JSON is refused rather than defaulting silently" {
-    run tool_console_list '{not valid json'
-    assert_failure
-    assert_output --partial 'Refusing to run: the tool call'"'"'s own arguments do not parse as a JSON object, so "project_root" could not be read from them.'
 }
 
 @test "console list: a failing command's output comes back with its exit status" {

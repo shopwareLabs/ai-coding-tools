@@ -3,7 +3,7 @@
 # Config file values override model-passed arguments.
 
 set -euo pipefail
-shopt -s inherit_errexit 2>/dev/null || true
+shopt -s inherit_errexit
 
 # Resolve the execution environment from config (when available) or from the
 # tool arguments. Fails hard if neither provides an environment.
@@ -100,4 +100,22 @@ resolve_lifecycle_env() {
     esac
     log "INFO" "Environment from args: ${LINT_ENV}"
     return 0
+}
+
+# The before-tool hook the bash MCP SDK runs ahead of every dispatched tool, in
+# the tool's own shell, so the environment resolve_lifecycle_env resolves
+# reaches the tool. No tool is skipped: every lifecycle tool runs its commands
+# in that environment. On a non-zero return the SDK does not run the tool and
+# answers with this hook's output, stdout and stderr together, as the call's
+# error result; a successful hook's output is discarded, which loses nothing
+# because resolve_lifecycle_env prints nothing on success.
+# Arguments:
+#   $1 - tool name; unused, every tool resolves the same way
+#   $2 - tool arguments as JSON
+# Outputs:
+#   As resolve_lifecycle_env
+# Returns:
+#   0 when the tool may run, 1 when the environment could not be resolved
+mcp_before_tool_call() {
+    resolve_lifecycle_env "$2"
 }

@@ -49,7 +49,7 @@ plugins/shopware-env/
 │   ├── config.json                                # Server metadata (name="lifecycle-tooling")
 │   ├── tools.json                                 # All 8 tool schemas
 │   └── lib/
-│       ├── resolve_env.sh                         # resolve_lifecycle_env(): config-wins env resolution
+│       ├── resolve_env.sh                         # resolve_lifecycle_env(): config-wins env resolution; mcp_before_tool_call() runs it before every tool
 │       ├── dependencies.sh                        # tool_install_dependencies()
 │       ├── database.sh                            # tool_database_install(), tool_database_reset()
 │       ├── testdb.sh                              # tool_testdb_prepare()
@@ -77,7 +77,7 @@ When a config file is present, tool call arguments for environment settings are 
 
 ### Environment Resolution Pattern (`resolve_lifecycle_env`)
 
-Each tool lib file calls `resolve_lifecycle_env` from `lib/resolve_env.sh` before building its command. This function:
+`lib/resolve_env.sh` defines `mcp_before_tool_call`, the hook the vendored SDK runs before every tool, in the tool's own shell. It calls `resolve_lifecycle_env` with the call's arguments for every tool, so no tool function resolves the environment itself. When resolution fails, the SDK does not run the tool and returns the hook's message as the call's error result. `resolve_lifecycle_env`:
 
 1. Returns at once when the server started with a config file (`LIFECYCLE_HAS_CONFIG=true`): `server.sh` ran `load_config` and `detect_environment` at startup, and the environment they set stays in force
 2. Otherwise reads `environment`, `docker_service` and `compose_file` from the tool arguments, and refuses the call when `environment` is missing or when `docker` or `docker-compose` is given no `docker_service`
@@ -85,6 +85,10 @@ Each tool lib file calls `resolve_lifecycle_env` from `lib/resolve_env.sh` befor
 4. Sets `LINT_WORKDIR` per environment: the project root for `native`, `/var/www/html` for `docker` and `ddev`, `/vagrant` for `vagrant`; under `docker-compose` the container workdir is resolved at call time from the bind mount that covers the project root
 
 The result: tools never see "config wins but arg was passed" conflicts — the resolution is centralised and consistent.
+
+### Cancellation Hooks
+
+`server.sh` calls `mcp_register_cancel_hooks` with `tools.json`, defining `tool_<name>_cancel` for every declared lifecycle tool in the shell that dispatches calls. The shared wrappers write the call's cancel record to `MCP_CALL_TMPDIR/cancel-target` and embed a per-call PID file in the container/VM command; `_env_cancel_tool_call` reads the record and signals the remote process group when the client cancels the call. For `docker` and `docker-compose`, the hook was verified end to end against a throwaway container; `ddev` and `vagrant` use their CLI contracts (`ddev exec --raw`, `vagrant ssh -c`) and were not probed end to end.
 
 ### Tool Dispatch Convention
 
@@ -100,7 +104,7 @@ source "${SERVER_DIR}/lib/database.sh"
 # tools.json "name": "install_dependencies" → tool_install_dependencies()
 ```
 
-`mcpserver_core.sh` (shared) routes JSON-RPC `tools/call` requests to functions named `tool_<tool_name>`, where underscores in the tool name map directly to underscores in the function name.
+`mcpserver_core.sh` (shared) routes JSON-RPC `tools/call` requests to functions named `tool_<tool_name>`, where underscores in the tool name map directly to underscores in the function name. `server.sh` also calls `mcp_register_cancel_hooks` with `tools.json`, defining `tool_<name>_cancel` for every declared tool in the dispatch shell; the shared wrappers record the container/VM command's cancel target and `_env_cancel_tool_call` signals it when the client cancels the call.
 
 ### Hook Flow
 
@@ -148,8 +152,9 @@ BATS tests are in `plugin-tests/shopware-env/`:
 
 | Test File               | Coverage                                                                 |
 |-------------------------|--------------------------------------------------------------------------|
-| `lifecycle_tools.bats`  | Tool command construction for all 8 tools across environments            |
+| `lifecycle_tools.bats`  | Tool command construction for all 8 tools across environments, the before-tool hook through the SDK's dispatch |
 | `config_fallback.bats`  | Config-wins resolution, arg fallback, missing config handling            |
+| `cancel_hooks.bats`     | Server entry-point wiring: `notifications/cancelled` runs `tool_install_dependencies_cancel` for a docker command |
 | `session_start.bats`    | SessionStart hook output, enforcement toggle                             |
 | `hook_enforcement.bats` | PreToolUse blocking patterns (composer, npm, bin/console commands)       |
 
@@ -162,15 +167,16 @@ Run tests:
 
 | Task                                | File                                         | Key Concepts                                          |
 |-------------------------------------|----------------------------------------------|-------------------------------------------------------|
-| Add a new lifecycle tool            | `mcp-server-lifecycle/lib/<tool>.sh`         | `tool_<name>()`, `resolve_lifecycle_env()`, `exec_command()` |
-| Register new tool schema            | `mcp-server-lifecycle/tools.json`            | JSON Schema Draft 7, `inputSchema`                    |
+| Add a new lifecycle tool            | `mcp-server-lifecycle/lib/<tool>.sh`         | `tool_<name>()`, environment already resolved by `mcp_before_tool_call()`, `exec_command()` |
+| Register new tool schema            | `mcp-server-lifecycle/tools.json`            | JSON Schema Draft 7, `inputSchema` |
 | Edit SessionStart prompt            | `hooks/prompts/mcp-tool-directives.md`       | Plain markdown, read by `session-start.sh`            |
 | Add blocked bash pattern            | `hooks/scripts/check-lifecycle-tools.sh`     | `block_tool()`, grep regex pattern                    |
 | Modify shared hook logic            | `hooks/scripts/lib/common.sh`                | `parse_hook_input()`, `load_mcp_config()`, `block_tool()` |
 | Disable hook enforcement            | `.mcp-php-tooling.json`                      | `enforce_mcp_tools: false`                            |
 | Adjust hook timeout                 | `hooks/hooks.json`                           | `timeout` field (default: 5s)                         |
-| Modify config resolution            | `mcp-server-lifecycle/lib/resolve_env.sh`    | `resolve_lifecycle_env()`, config-wins logic          |
+| Modify config resolution            | `mcp-server-lifecycle/lib/resolve_env.sh`    | `resolve_lifecycle_env()`, `mcp_before_tool_call()`, config-wins logic |
 | Modify shared config/environment/docker-compose logic | `templates/mcp-shared/` (repo root) | Edit template, sync to `shared/` — see `.claude/rules/template-sync.md` |
+| Modify cancellation hooks | `templates/mcp-shared/environment.sh` (sync to `shared/`) | server `server.sh` call to `mcp_register_cancel_hooks`; `_env_cancel_*`, `mcp_register_cancel_hooks()` |
 | Modify the protocol handler          | `shared/mcpserver_core.sh`                   | Vendored from `shopwareLabs/bash-mcp-sdk` — changes go upstream, not here |
 | Modify bootstrapping skill          | `skills/dev-environment-bootstrapping/SKILL.md` | 5-phase flow, user story routing, Phase 5 hard stop |
 | Modify server entry point           | `mcp-server-lifecycle/server.sh`             | `CONFIG_PREFIX="php-tooling"`, sourced lib files      |

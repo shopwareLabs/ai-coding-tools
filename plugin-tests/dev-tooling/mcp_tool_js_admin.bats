@@ -54,6 +54,10 @@ setup() {
     FAKE_BINARY_PROBE_ERROR=""
     FAKE_DIRECTORY_PROBE_ERROR=""
     log() { :; }
+    # The per-call directory the SDK gives every tool call; the npm script
+    # probe keeps its stderr there.
+    export MCP_CALL_TMPDIR="${BATS_TEST_TMPDIR}/call-tmp"
+    mkdir -p "${MCP_CALL_TMPDIR}"
     source "${PLUGIN_DIR}/shared/environment.sh"
     source "${PLUGIN_DIR}/shared/js_paths.sh"
     source "${PLUGIN_DIR}/shared/scope.sh"
@@ -471,11 +475,9 @@ match:src/app/component/g.mjs"
     assert_line 'npm exec --no -- prettier --check "extension-tooling/index.mjs"'
 }
 
-# Under ddev `ddev exec` re-parses the command in the container's
-# bash and leaves a value without space, quote or "#" unquoted, so the bash
-# there would expand a directory's glob before the tool sees it.
-# A directory named like a file is still a directory: Stylelint and Prettier
-# given it bare would read every file in it.
+# Under ddev directory and glob paths are refused unless they hold a space,
+# quote or "#". A directory named like a file is still a directory: Stylelint
+# and Prettier given it bare would read every file in it.
 @test "admin stylelint check: a directory named like a .scss file reaches Stylelint as its .scss files" {
     mkdir -p "${BATS_TEST_TMPDIR}/src/Administration/Resources/app/administration/src/legacy.scss"
     run tool_stylelint_check '{"paths":["src/legacy.scss"]}'
@@ -829,7 +831,9 @@ JSON
     cat > "${LINT_CONFIG_FILE}" <<'JSON'
 {"environment":"native","default_scope":"plugin-x","scopes":{"plugin-x":{"cwd":"custom/plugins/X"}}}
 JSON
-    worktree_enter() { WORKTREE_EFFECTIVE_ROOT="${BATS_TEST_TMPDIR}/linked-worktree"; WORKTREE_ENV_WORKDIR=""; }
+    # The state the before-tool hook leaves for a call it resolved to a worktree.
+    WORKTREE_EFFECTIVE_ROOT="${BATS_TEST_TMPDIR}/linked-worktree"
+    WORKTREE_ENV_WORKDIR=""
     run tool_lint_all '{}'
     assert_failure
     assert_output --partial 'call worktree_prepare with scope "shopware"'

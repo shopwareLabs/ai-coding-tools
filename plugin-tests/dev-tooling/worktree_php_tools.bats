@@ -98,7 +98,7 @@ teardown() {
         printf '%s\n' '<coverage><project><file name="/srv/app/.claude/worktrees/in-root/src/Covered.php"><metrics statements="2" coveredstatements="1"/><line num="7" type="stmt" count="0"/></file></project></coverage>'
     }
 
-    run tool_phpunit_coverage_gaps "{\"project_root\":\"${in_root}\"}"
+    run dispatch_tool_call tool_phpunit_coverage_gaps "{\"project_root\":\"${in_root}\"}"
     assert_success
     assert_output --partial "src/Covered.php"
     refute_output --partial "/srv/app"
@@ -110,7 +110,7 @@ teardown() {
 # scan would not catch that because its fixture worktree carries vendor/.
 @test "worktree_prepare runs composer install in a worktree that has no vendor and summarizes the output" {
     rm -rf "${WORKTREE_ROOT}/vendor"
-    run tool_worktree_prepare "{\"project_root\":\"${WORKTREE_ROOT}\"}"
+    run dispatch_tool_call tool_worktree_prepare "{\"project_root\":\"${WORKTREE_ROOT}\"}"
     assert_success
     # A successful install returns a summary, not the per-package flood.
     assert_output --partial "composer install completed."
@@ -123,7 +123,7 @@ teardown() {
 @test "worktree_prepare passes a failed install's output through in full" {
     rm -rf "${WORKTREE_ROOT}/vendor"
     exec_command() { printf 'line-1\nline-2\nline-3\nline-4\nProblem 1: package not found\n'; return 1; }
-    run tool_worktree_prepare "{\"project_root\":\"${WORKTREE_ROOT}\"}"
+    run dispatch_tool_call tool_worktree_prepare "{\"project_root\":\"${WORKTREE_ROOT}\"}"
     assert_failure
     assert_output --partial "line-1"
     assert_output --partial "Problem 1: package not found"
@@ -133,15 +133,15 @@ teardown() {
 # Every PHP tool's positive path — this one included — is covered per tool by
 # worktree_conformance.bats, which scans the whole live tool_* set for the same
 # [cwd][workdir] signal. phpunit_coverage_gaps resolves scope like the rest of
-# them (mcp-server-php/lib/phpunit_coverage.sh calls resolve_scope between
-# worktree_enter and worktree_assert_dependencies), so it needs no separate
-# positive case here. What lives only here is the path where the clover read
+# them (mcp-server-php/lib/phpunit_coverage.sh calls resolve_scope between the
+# banner and worktree_assert_dependencies), so it needs no separate positive
+# case here. What lives only here is the path where the clover read
 # fails: the tool has to report its own read error rather than fall through to
 # an empty-coverage result, and it has to have run in the named worktree while
 # doing so.
 @test "phpunit_coverage_gaps: a refused clover read reports the tool's own error from the resolved working directory" {
     exec_command() { printf '[cwd=%s][workdir=%s] %s\n' "$(pwd)" "${LINT_WORKDIR}" "$1" >> "${CALLS_FILE}"; echo "stub: clover read refused"; return 1; }
-    run tool_phpunit_coverage_gaps "{\"project_root\":\"${WORKTREE_ROOT}\"}"
+    run dispatch_tool_call tool_phpunit_coverage_gaps "{\"project_root\":\"${WORKTREE_ROOT}\"}"
     assert_failure
     # The tool's own message for an unreadable report, naming the default
     # clover_path it resolved — not the stub's echo, which proves only that the

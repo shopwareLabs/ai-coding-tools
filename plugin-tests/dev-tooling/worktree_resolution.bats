@@ -62,6 +62,10 @@ setup() {
     LINT_WORKDIR="${LAUNCH_ROOT}"
     PROJECT_ROOT="${LAUNCH_ROOT}"
     export PROJECT_ROOT
+    # The per-call directory the SDK gives every tool call; a worktree carrying
+    # its own configuration re-derives the environment through a file there.
+    export MCP_CALL_TMPDIR="${BATS_TEST_TMPDIR}/call-tmp"
+    mkdir -p "${MCP_CALL_TMPDIR}"
     # shellcheck source=/dev/null
     source "${PLUGIN_DIR}/shared/worktree.sh"
     worktree_state_init
@@ -485,7 +489,7 @@ _assert_in_root_resolved() {
 }
 
 # The docker-compose arm reads its mount list from the compose CLI, which no
-# suite here executes. What is asserted is the wiring: worktree_enter binds
+# suite here executes. What is asserted is the wiring: worktree_resolve_root binds
 # LINT_WORKDIR to the resolver's answer and records it as the environment-side
 # path, rather than binding the host root. The mapping itself is covered in
 # plugin-tests/mcp-shared/docker_compose.bats.
@@ -724,12 +728,11 @@ BODY
 }
 
 # set_project_root and cwd are the two tools worktree_resolve_root does not
-# reach, and both create the same call-owned files — the merged configuration
-# during validation, the derivation log after it. Unlike the resolver they
-# release those files explicitly on every return path, so only a call that ends
-# WITHOUT reaching that release can leave one behind: that is the cancellation
-# the dispatch-subshell EXIT trap they install is for, and the call below is
-# driven to end that way.
+# reach, and both create the same call-owned file — the merged configuration
+# during validation. Unlike the resolver they release it explicitly on every
+# return path, so only a call that ends WITHOUT reaching that release can leave
+# it behind: that is the cancellation the call-subshell EXIT trap they install
+# is for, and the call below is driven to end that way.
 #
 # The interruption is placed after validation, which is where the merged file
 # exists and where the tool's own release has not run yet. The interposed
@@ -1549,4 +1552,33 @@ _edit_launch_config_to_native() {
     assert_success
     assert_output "Project root: ${WORKTREE_A} (call)"
 }
+
+# --- The before-tool hook ---
+#
+# worktree_conformance.bats drives every ordinary tool through the SDK's
+# dispatch, hook included. What stays here is the hook's own refusal of
+# arguments it cannot read, and the two tools it leaves alone.
+
+@test "the before-tool hook refuses arguments that do not parse as a JSON object" {
+    run mcp_before_tool_call phpstan_analyze '{not valid json'
+    assert_failure
+    assert_output 'Refusing to run: the tool call'"'"'s own arguments do not parse as a JSON object, so "project_root" could not be read from them.'
+}
+
+# A root every ordinary tool refuses, so a hook that resolved for these two
+# would refuse them as well.
+_assert_hook_passes_without_resolving() {
+    local tool="$1"
+    local plain_dir="${BATS_TEST_TMPDIR}/not-a-worktree"
+    mkdir -p "${plain_dir}"
+
+    run mcp_before_tool_call "${tool}" "{\"project_root\":\"${plain_dir}\"}"
+    assert_success
+    assert_output ""
+}
+
+bats_test_function --description "the before-tool hook leaves set_project_root to handle its own root" \
+    -- _assert_hook_passes_without_resolving set_project_root
+bats_test_function --description "the before-tool hook leaves cwd to report an unresolvable root" \
+    -- _assert_hook_passes_without_resolving cwd
 

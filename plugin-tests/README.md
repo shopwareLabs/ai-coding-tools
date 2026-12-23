@@ -55,8 +55,10 @@ plugin-tests/
 │   ├── config.bats                      # Config filename and env-var derivation from CONFIG_PREFIX
 │   ├── docker_compose.bats             # Docker Compose call-time container/workdir resolution
 │   ├── environment.bats                 # Environment wrapping
+│   ├── cancel_hooks.bats                # Cancel record, PID capture, kill script and hook registration
 │   └── scope_wrap.bats                 # Scope-aware command wrapping per environment
 ├── dev-tooling/
+│   ├── cancel_hooks.bats               # PHP server cancel-hook wiring
 │   ├── php_tools.bats                  # PHP hook blocking
 │   ├── js_admin_tools.bats            # Admin JS hook blocking
 │   ├── js_storefront_tools.bats       # Storefront JS hook blocking
@@ -83,6 +85,7 @@ plugin-tests/
 │   └── test_helper/
 │       └── common_setup.bash          # Plugin-specific fixtures
 ├── shopware-env/
+│   ├── cancel_hooks.bats               # Lifecycle server cancel-hook wiring
 │   ├── config_fallback.bats
 │   ├── hook_enforcement.bats
 │   ├── lifecycle_startup.bats
@@ -169,7 +172,7 @@ Tests run via GitHub Actions (`.github/workflows/ci.yml`) on changes to `plugins
 
 ## 📌 Dependencies
 
-- bash (4.0+)
+- bash (5.1+: several suites source or start the vendored MCP protocol handler, which refuses older bash)
 - jq
 - git
 - ugrep

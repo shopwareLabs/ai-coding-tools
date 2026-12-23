@@ -3,8 +3,9 @@
 # Resolves container name and working directory from docker compose at call time.
 # Requires: COMPOSE_SERVICE, COMPOSE_WORKDIR_OVERRIDE, COMPOSE_FILE_OVERRIDE, PROJECT_ROOT
 # Must be sourced after mcpserver_core.sh (needs log) and environment.sh (needs
-# shell_quote_arg). detect_environment sources this module, by which point both
-# are already in scope.
+# shell_quote_arg, call_temp_file and the cancellation helpers
+# _env_cancel_remote_command and _env_cancel_tool_call). detect_environment
+# sources this module, by which point both are already in scope.
 
 # Build the base docker compose command, optionally with -f flag.
 # Uses: COMPOSE_FILE_OVERRIDE, PROJECT_ROOT
@@ -59,19 +60,25 @@ _compose_run() {
 }
 
 # Keeps compose's stderr warnings off stdout, which the callers parse as JSON.
+# The stderr file sits in the per-call directory, which the SDK removes when
+# the call ends.
 # Args: $1 = the docker compose invocation to run
-# Stdout: its stdout; on failure followed by its stderr
-# Returns: the invocation's own status
+# Globals: reads MCP_CALL_TMPDIR through call_temp_file
+# Stdout: its stdout; on failure followed by its stderr, or the sentence naming
+#         why the stderr file could not be created
+# Returns: the invocation's own status, 1 when the stderr file cannot be created
 _compose_run_capture() {
     local invocation="$1"
 
     local stderr_file
-    stderr_file=$(mktemp) || return 1
+    if ! stderr_file=$(call_temp_file compose-stderr); then
+        printf '%s\n' "${stderr_file}"
+        return 1
+    fi
 
     local stdout_text stderr_text status=0
     stdout_text=$(_compose_run "${invocation}" 2>"${stderr_file}") || status=$?
     stderr_text=$(<"${stderr_file}")
-    rm -f -- "${stderr_file}"
 
     if [[ "${status}" -ne 0 ]]; then
         if [[ -n "${stdout_text}" ]]; then
@@ -325,7 +332,7 @@ _compose_wrap_command() {
         workdir="${workdir}/${SCOPE_CWD}"
     fi
 
-    printf '%s\n' "docker exec -i $(shell_quote_arg "${container}") bash -c 'cd ${workdir} && ${cmd}'"
+    _env_cancel_remote_command "docker-compose" "${container}" "${PWD:-}" "${workdir}" "${cmd}"
 }
 
 # Wrap an npm command for execution in the docker-compose environment.
@@ -355,5 +362,5 @@ _compose_wrap_npm_command() {
     workdir=$(get_js_workdir)
     LINT_WORKDIR="${inherited_workdir}"
 
-    printf '%s\n' "docker exec -i $(shell_quote_arg "${container}") bash -c 'cd ${workdir} && ${cmd}'"
+    _env_cancel_remote_command "docker-compose" "${container}" "${PWD:-}" "${workdir}" "${cmd}"
 }

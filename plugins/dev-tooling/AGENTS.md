@@ -42,7 +42,7 @@ plugins/dev-tooling/
 │   ├── config.sh                      # Config discovery & merging (parameterized via CONFIG_PREFIX)
 │   ├── launch.sh                      # Launch mode: bound, or unbound when the host started the server in this plugin's own directory (dev-tooling-owned, not templated)
 │   ├── environment.sh                 # Environment detection, PHP & JS command wrapping, argument quoting, path guards, environment-side path mapping, noise filtering
-│   ├── worktree.sh                    # Per-call root resolution and worktree validation: worktree_enter(), set_project_root, cwd (dev-tooling-owned, not templated)
+│   ├── worktree.sh                    # Per-call root resolution and worktree validation: mcp_before_tool_call() (the SDK's before-tool hook), set_project_root, cwd (dev-tooling-owned, not templated)
 │   ├── server_run.sh                  # Shared server tail: run_mcp_server() call and why it is not isolated in a subshell (dev-tooling-owned, not templated)
 │   ├── js_paths.sh                    # JS path-scoped runs: local-binary probe, second-config check, package-path rebase, directory patterns, ddev glob/directory refusal (dev-tooling-owned, not templated)
 │   ├── scope.sh                       # Scope resolution: resolve_scope(), scope_get_tool_field()
@@ -171,8 +171,8 @@ source "${SHARED_DIR}/config.sh"
 ### Protocol Flow
 
 ```
-Claude Code → stdin → server.sh → mcpserver_core.sh → tool_* function
-                                                           ↓
+Claude Code → stdin → server.sh → mcpserver_core.sh → mcp_before_tool_call → tool_* function
+                                                                                 ↓
 Claude Code ← stdout ← JSON-RPC response ← formatted output
 ```
 
@@ -187,6 +187,7 @@ Tools in `tools.json` map to bash functions with `tool_` prefix:
 # of the whole script body), so a path-scoped call runs without it.
 tool_eslint_check() {
     local args="$1"
+    worktree_root_banner
     # No paths: aggregate script's own targets stay authoritative.
     local cmd="npm run lint -- ..."  # Admin uses "lint", Storefront uses "lint:js"
     # Paths supplied: the given paths are the ONLY targets. Both ESLint tools
@@ -196,12 +197,24 @@ tool_eslint_check() {
 }
 ```
 
+### Before-tool Hook
+
+`shared/worktree.sh` defines `mcp_before_tool_call`, which the vendored SDK runs before every dispatched tool, in the same subshell as the tool. For every tool except `set_project_root` and `cwd` it resolves the call's project root (the call's `project_root`, then the sticky root, then the launch root). A root other than the launch root is validated and entered, and its environment-side path is bound to `LINT_WORKDIR`. A refusal ends the call, and its message becomes the error result. The SDK discards a passing hook's output, so each tool prints the root itself with `worktree_root_banner`, called before the tool writes any output or runs any command. A new tool gets the resolution without opting in; only the banner line is its own.
+
+### Per-call Files
+
+A file a tool call needs only while it runs comes from `call_temp_file` (`shared/environment.sh`). It creates the file in `MCP_CALL_TMPDIR`, the per-call directory the SDK removes when the call ends, cancelled or killed calls included, so the caller removes nothing. Outside a tool call the variable is unset and `call_temp_file` refuses. Code that also runs at server startup, such as `config.sh`'s merged configuration and the state file `worktree_state_init` creates, keeps its own temp files.
+
 ### Command Execution
 
 - **PHP tools**: Use `exec_command()` which wraps via `wrap_command()`
 - **JS tools**: Use `exec_npm_command()` which wraps via `wrap_npm_command()`
 
 Both handle environment-specific execution (native/docker/docker-compose/vagrant/ddev).
+
+### Cancellation Hooks
+
+Each server entry point calls `mcp_register_cancel_hooks` with its `tools.json`, which defines `tool_<name>_cancel` for every declared tool in the shell that dispatches calls. The container/VM wrappers (`wrap_command`, `wrap_npm_command`, `_compose_wrap_command`, `_compose_wrap_npm_command`) write the call's cancel record to `MCP_CALL_TMPDIR/cancel-target` and embed a per-call PID file in the remote command; `_env_cancel_tool_call` reads the record and signals the remote process group when the client cancels the call. `console_run` with `output_file` builds on `wrap_command` and is covered the same way. A tool that runs no container command needs no special hook: its hook finds no record and returns. For `docker` and `docker-compose`, the hook was verified end to end against a throwaway container; `ddev` and `vagrant` use their CLI contracts (`ddev exec --raw`, `vagrant ssh -c`) and were not probed end to end.
 
 ## 🧭 Key Navigation Points
 
@@ -219,7 +232,8 @@ Both handle environment-specific execution (native/docker/docker-compose/vagrant
 | Disable hook enforcement | `.mcp-*-tooling.json` | - | `enforce_mcp_tools: false` |
 | Adjust hook timeout | `hooks/hooks.json` | - | `timeout` field (default: 5s) |
 | Add config location | `templates/mcp-shared/config.sh` (edit template, sync per `.claude/rules/template-sync.md`) | - | `CONFIG_LOCATIONS` array |
-| Add environment type | `templates/mcp-shared/environment.sh` (edit template, sync per `.claude/rules/template-sync.md`) | - | `wrap_command()`, `wrap_npm_command()` |
+| Add environment type | `templates/mcp-shared/environment.sh` (edit template, sync per `.claude/rules/template-sync.md`) | - | `wrap_command()`, `wrap_npm_command()`, `_env_cancel_remote_command()` |
+| Modify cancellation behavior | `templates/mcp-shared/environment.sh` (edit template, sync per `.claude/rules/template-sync.md`) | `templates/mcp-shared/docker-compose.sh`, server `server.sh` | `_env_cancel_record()`, `_env_cancel_tool_call()`, `_env_cancel_kill_script()`, `mcp_register_cancel_hooks()` |
 | Configure docker-compose | `templates/mcp-shared/docker-compose.sh` (edit template, sync per `.claude/rules/template-sync.md`) | `templates/mcp-shared/environment.sh` | `_compose_*()`, call-time resolution |
 | Add noise filter pattern | `templates/mcp-shared/environment.sh` (edit template, sync per `.claude/rules/template-sync.md`) | - | `ENV_NOISE_PATTERNS` array, `_filter_env_noise()` |
 | Modify protocol | upstream `shopwareLabs/bash-mcp-sdk` (release pinned in `.mcp-sdk.lock`; never edit `shared/mcpserver_core.sh` in place) | - | `process_request()`, `handle_*()` |
@@ -231,19 +245,19 @@ Both handle environment-specific execution (native/docker/docker-compose/vagrant
 ## ✏️ When to Modify What
 
 **Adding a new PHP linting tool:**
-1. Create `mcp-server-php/lib/<tool>.sh` with `tool_<name>()`
+1. Create `mcp-server-php/lib/<tool>.sh` with `tool_<name>()`, which calls `worktree_root_banner` before it writes any output or runs any command
 2. Add tool definition to `mcp-server-php/tools.json`
 3. Source in `mcp-server-php/server.sh`
 4. Update README.md
 
 **Adding a new Admin JS tool:**
-1. Create `mcp-server-js-admin/lib/<tool>.sh` with `tool_<name>()` using hardcoded npm script name
+1. Create `mcp-server-js-admin/lib/<tool>.sh` with `tool_<name>()` using hardcoded npm script name, which calls `worktree_root_banner` before it writes any output or runs any command
 2. Add tool definition to `mcp-server-js-admin/tools.json`
 3. Source the file in `mcp-server-js-admin/server.sh`
 4. Update README.md
 
 **Adding a new Storefront JS tool:**
-1. Create `mcp-server-js-storefront/lib/<tool>.sh` with `tool_<name>()` using hardcoded npm script name
+1. Create `mcp-server-js-storefront/lib/<tool>.sh` with `tool_<name>()` using hardcoded npm script name, which calls `worktree_root_banner` before it writes any output or runs any command
 2. Add tool definition to `mcp-server-js-storefront/tools.json`
 3. Source the file in `mcp-server-js-storefront/server.sh`
 4. Update README.md
@@ -289,7 +303,7 @@ This plugin's own suites are in `plugin-tests/dev-tooling/`:
 | `js_storefront_tools.bats`       | Storefront JS tool blocking (ESLint, Stylelint, Jest, Vitest, ludtwig, Webpack)     |
 | `phpstan_baseline.bats`          | PostToolUse baseline-overlap warning                                                |
 | `session_start.bats`             | SessionStart directive output and enforcement flags                                 |
-| `mcp_tool_console.bats`          | Console tool command construction                                                   |
+| `mcp_tool_console.bats`          | Console tool command construction, including `output_file` and cancellation record creation |
 | `mcp_tool_ecs.bats`              | ECS tool command construction                                                       |
 | `mcp_tool_rector.bats`           | Rector tool command construction                                                    |
 | `mcp_tool_js_admin.bats`         | Admin JS tool commands; Stylelint and Prettier executed through the env wrappers    |
@@ -302,20 +316,22 @@ This plugin's own suites are in `plugin-tests/dev-tooling/`:
 | `scope_php_tools.bats`           | Scope handling in the PHP MCP tools                                                 |
 | `scope_js_tools.bats`            | Scope handling in the JS MCP tools                                                  |
 | `scope_session_start.bats`       | Scope surfacing in the SessionStart output                                          |
-| `worktree_resolution.bats`       | Worktree resolution, identity, linkage, charset, probe, config, deps, path guard   |
+| `worktree_resolution.bats`       | Worktree resolution, identity, linkage, charset, probe, config, deps, path guard, the before-tool hook's own refusal and skip list |
 | `worktree_state.bats`            | State file: sticky read-back, reset, a removed root, probe cache, atomic writes    |
 | `worktree_hook.bats`             | `worktree-directives.sh`: the `PostToolUse` JSON envelope, enter/exit directive text read out of the decoded `additionalContext`, the `.cwd` fallback, the no-path diagnostic, exit 0 on malformed input |
 | `worktree_php_tools.bats`        | `phpunit_coverage_gaps`: clover paths relative to the mapped workdir, refused read |
 | `worktree_js_tools.bats`         | `project_root` reaching the JS package directory, which the conformance scan does not capture |
-| `worktree_conformance.bats`      | Every enumerated `tool_*` function runs in the named worktree and runs nothing against a refused one, with the enumeration reconciled against `tools.json` |
+| `worktree_conformance.bats`      | Every enumerated `tool_*` function, dispatched through the vendored SDK's `handle_tools_call` with the before-tool hook in front of it, runs in the named worktree and names it in its banner, and runs nothing against a refused one, whose refusal is the call's error result; the enumeration is reconciled against `tools.json` |
 | `codex_launch.bats`              | Launch mode and the bind: a server started in its plugin directory lists tools and refuses every other call, `set_project_root` binds it (exercised under `native`, `docker-compose` and `ddev`) and refuses a bad root, `cwd` reports both states, and a server started in a project directory runs a tool there with no bind |
 | `codex_manifest.bats`            | Codex packaging: `.codex-plugin/plugin.json` version, description, keywords and shared-metadata equality with the Claude Code manifest, `codex.mcp.json` server launch and forwarded variables, the `.agents/plugins/marketplace.json` entry, and that both directive prompts (Claude Code and Codex) list each server's `tools.json` tools and name a server at every tool mention; the Codex prompt carries no runner-agent or `EnterWorktree`/`ExitWorktree` guidance |
+| `cancel_hooks.bats`              | Server entry-point wiring: a real PHP server dispatches a docker-wrapped call, receives `notifications/cancelled`, and runs `tool_console_run_cancel` with the recorded kill script |
 
 Three non-suite entries sit alongside them:
 
 - `test_helper/common_setup.bash`: shared helpers.
   - `setup_config()` and `setup()`.
   - `setup_php_mcp_env()`, which stubs `log()` and `exec_command()` before sourcing a tool library.
+  - `dispatch_tool_call()`, which runs `mcp_before_tool_call` and then the tool in one shell, as the SDK does.
   - The worktree git fixtures `worktree_gitdir_relative()` and `_absolute_path_relative_to()`.
   - The probe stubs `stub_worktree_probe()` and `worktree_test_guard_probe()`.
   - `shopware_trunk_script_body()`, which answers an `npm pkg get "scripts.<name>"` probe from the trunk fixtures.
@@ -327,7 +343,8 @@ The modules this plugin consumes from `templates/mcp-shared/` are covered once, 
 
 | Test File                     | Coverage                                                                  |
 |-------------------------------|---------------------------------------------------------------------------|
-| `environment.bats`            | Environment wrapping, argument quoting, `parse_paths_json`, path guards   |
+| `environment.bats`            | Environment wrapping, argument quoting, `parse_paths_json`, path guards, `call_temp_file` |
+| `cancel_hooks.bats`           | Cancel record and PID capture per environment, kill script, `_env_cancel_tool_call`, `mcp_register_cancel_hooks` |
 | `docker_compose.bats`         | Docker Compose call-time container/workdir resolution                     |
 | `scope_wrap.bats`             | Scope-aware command wrapping per environment                              |
 | `config.bats`                 | Config filename and env-var derivation from `CONFIG_PREFIX`               |

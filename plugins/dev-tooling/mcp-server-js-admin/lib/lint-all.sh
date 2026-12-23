@@ -6,7 +6,7 @@
 tool_lint_all() {
     local args="${1:-}"
 
-    worktree_enter "${args}" || return 1
+    worktree_root_banner
 
     resolve_core_scope "${args}" || return 1
 
@@ -23,7 +23,7 @@ tool_lint_all() {
 tool_lint_twig() {
     local args="${1:-}"
 
-    worktree_enter "${args}" || return 1
+    worktree_root_banner
 
     resolve_core_scope "${args}" || return 1
 
@@ -41,7 +41,7 @@ tool_lint_twig() {
 tool_unit_setup() {
     local args="${1:-}"
 
-    worktree_enter "${args}" || return 1
+    worktree_root_banner
 
     resolve_core_scope "${args}" || return 1
 

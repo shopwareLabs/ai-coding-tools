@@ -132,17 +132,3 @@ bats_test_function --description "ecs: check config containing a trailing line b
     -- ecs_refuses_linebreak tool_ecs_check "{\"config\":\"ecs.php\\n\"}"
 bats_test_function --description "ecs: fix config containing a trailing line break is refused" \
     -- ecs_refuses_linebreak tool_ecs_fix "{\"config\":\"ecs.php\\n\"}"
-
-# --- Malformed top-level arguments are refused, not silently defaulted ---
-
-ecs_refuses_malformed_json() {
-    local tool="$1"
-    run "${tool}" '{not valid json'
-    assert_failure
-    assert_output --partial 'Refusing to run: the tool call'"'"'s own arguments do not parse as a JSON object, so "project_root" could not be read from them.'
-}
-
-bats_test_function --description "ecs: check malformed top-level JSON is refused rather than defaulting silently" \
-    -- ecs_refuses_malformed_json tool_ecs_check
-bats_test_function --description "ecs: fix malformed top-level JSON is refused rather than defaulting silently" \
-    -- ecs_refuses_malformed_json tool_ecs_fix

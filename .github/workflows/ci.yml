@@ -46,9 +46,16 @@ jobs:
 
       - name: ShellCheck
         run: |
+          # The vendored MCP handler exports MCP_CALL_TMPDIR inside its per-call
+          # subshells on purpose. ShellCheck 0.11 reports those as SC2030 and
+          # SC2031, which 0.12 does not; exclude only those two codes on the
+          # vendored copies so their other checks still run.
           find plugins plugin-tests .github/scripts -type f \
             \( -name '*.sh' -o -name '*.bats' -o -name '*.bash' \) \
+            ! -path 'plugins/*/shared/mcpserver_core.sh' \
             -exec shellcheck --shell=bash --format=gcc {} +
+          find plugins -type f -path 'plugins/*/shared/mcpserver_core.sh' \
+            -exec shellcheck --shell=bash --format=gcc --exclude=SC2030,SC2031 {} +
 
       - name: Setup BATS
         id: setup-bats

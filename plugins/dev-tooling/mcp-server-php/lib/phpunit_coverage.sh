@@ -3,7 +3,7 @@
 # Parses Clover XML reports to identify uncovered lines and methods
 
 set -euo pipefail
-shopt -s inherit_errexit 2>/dev/null || true  # Bash 4.4+
+shopt -s inherit_errexit
 
 # tool_phpunit_coverage_gaps - MCP tool function
 # Args: $1 = JSON arguments
@@ -11,7 +11,7 @@ shopt -s inherit_errexit 2>/dev/null || true  # Bash 4.4+
 tool_phpunit_coverage_gaps() {
     local args="$1"
 
-    worktree_enter "${args}" || return 1
+    worktree_root_banner
 
     local scope_arg
     scope_arg=$(echo "${args}" | jq -r '.scope // empty' 2>/dev/null || echo "")
@@ -152,10 +152,10 @@ END {
 }
 ') || awk_rc=$?
 
-    # A tool function runs with errexit disabled (handle_tools_call dispatches
-    # it on the left of `||`), so an unchecked failure here falls through to the
-    # empty-result branch below and reports "No files with uncovered lines." for
-    # input that was never parsed.
+    # A tool function runs with errexit disabled (the SDK turns it off in the
+    # subshell it runs each call in), so an unchecked failure here falls through
+    # to the empty-result branch below and reports "No files with uncovered
+    # lines." for input that was never parsed.
     if [[ ${awk_rc} -ne 0 ]]; then
         printf '%s\n' "Error: failed to parse clover XML from '${clover_path}' (awk exited ${awk_rc})."
         return 1

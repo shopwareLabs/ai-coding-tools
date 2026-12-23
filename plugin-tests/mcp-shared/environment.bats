@@ -11,6 +11,10 @@ load "${BATS_TEST_DIRNAME}/../test_helper/common_setup"
 
 setup() {
     log() { :; }
+    # The per-call directory the SDK gives every tool call; the npm script
+    # probe keeps its stderr there.
+    export MCP_CALL_TMPDIR="${BATS_TEST_TMPDIR}/mcp-call.test/tmp"
+    mkdir -p "${MCP_CALL_TMPDIR}"
     source "${REPO_ROOT}/templates/mcp-shared/environment.sh"
 }
 
@@ -76,7 +80,7 @@ teardown() {
     LINT_WORKDIR="/var/www/html"
     run wrap_command "bin/console cache:clear"
     assert_success
-    assert_output "docker exec -i \"web; id\" bash -c 'cd /var/www/html && bin/console cache:clear'"
+    assert_output "docker exec -i \"web; id\" bash -c 'echo \$\$ > /tmp/mcp-cancel-mcp-call.test.pid; trap \"rm -f /tmp/mcp-cancel-mcp-call.test.pid\" EXIT; cd /var/www/html && bin/console cache:clear'"
 }
 
 @test "wrap_npm_command docker: a container name carrying a command separator becomes one quoted argument" {
@@ -85,7 +89,7 @@ teardown() {
     LINT_WORKDIR="/var/www/html"
     run wrap_npm_command "npm run lint"
     assert_success
-    assert_output "docker exec -i \"web; id\" bash -c 'cd /var/www/html && npm run lint'"
+    assert_output "docker exec -i \"web; id\" bash -c 'echo \$\$ > /tmp/mcp-cancel-mcp-call.test.pid; trap \"rm -f /tmp/mcp-cancel-mcp-call.test.pid\" EXIT; cd /var/www/html && npm run lint'"
 }
 
 @test "wrap_command docker: preserves XDEBUG_MODE prefix in bash -c string" {
@@ -116,7 +120,7 @@ teardown() {
     LINT_WORKDIR="/var/www/html"
     run wrap_command "XDEBUG_MODE=coverage vendor/bin/phpunit --coverage-text"
     assert_success
-    assert_output --partial "ddev exec XDEBUG_MODE=coverage vendor/bin/phpunit"
+    assert_output --partial "ddev exec --raw -d \"/var/www/html\" -- bash -c 'echo \$\$ > /tmp/mcp-cancel-mcp-call.test.pid; trap \"rm -f /tmp/mcp-cancel-mcp-call.test.pid\" EXIT; XDEBUG_MODE=coverage vendor/bin/phpunit --coverage-text'"
 }
 
 # --- Docker Compose environment ---
@@ -176,6 +180,22 @@ teardown() {
     run get_workdir
     assert_failure 1
     assert_output --partial "docker-compose support is not loaded"
+}
+
+# --- call_temp_file ---
+
+@test "call_temp_file creates its file inside the per-call directory" {
+    run call_temp_file probe-stderr
+    assert_success
+    assert_equal "$(dirname -- "${output}")" "${MCP_CALL_TMPDIR}"
+    assert [ -f "${output}" ]
+}
+
+@test "call_temp_file refuses outside a tool call, where MCP_CALL_TMPDIR is unset" {
+    unset MCP_CALL_TMPDIR
+    run call_temp_file probe-stderr
+    assert_failure
+    assert_output --partial "MCP_CALL_TMPDIR is not set"
 }
 
 # --- npm_script_body ---
@@ -375,9 +395,8 @@ _assert_quote_roundtrip() {
     assert_output --partial "line break"
 }
 
-# Under ddev the local eval consumes shell_quote_arg's escaping and `ddev exec`
-# runs the rejoined argv through bash inside the container, so a value reaching
-# that branch is parsed twice while the escaping is written for one.
+# Under ddev the guard refuses shell metacharacters in tool-supplied values even
+# though the wrapper embeds the command inside a single-quoted `bash -c` script.
 @test "assert_no_shell_hostile_chars: under ddev, rejects a command substitution" {
     LINT_ENV="ddev"
     # shellcheck disable=SC2016  # the substitution must reach the guard as literal text, not expand here
@@ -1023,7 +1042,7 @@ _detect_merged_environment() {
     WORKTREE_EFFECTIVE_ROOT="${PROJECT_ROOT}"
     run wrap_command "vendor/bin/phpunit"
     assert_success
-    assert_output "ddev exec vendor/bin/phpunit"
+    assert_output "ddev exec --raw -d \"/var/www/html\" -- bash -c 'echo \$\$ > /tmp/mcp-cancel-mcp-call.test.pid; trap \"rm -f /tmp/mcp-cancel-mcp-call.test.pid\" EXIT; vendor/bin/phpunit'"
 }
 
 @test "wrap_command ddev: an unscoped command against a worktree names the resolved workdir" {
@@ -1033,14 +1052,13 @@ _detect_merged_environment() {
     WORKTREE_EFFECTIVE_ROOT="${PROJECT_ROOT}/.claude/worktrees/x"
     run wrap_command "vendor/bin/phpunit"
     assert_success
-    assert_output 'ddev exec -d "/var/www/html/.claude/worktrees/x" vendor/bin/phpunit'
+    assert_output "ddev exec --raw -d \"/var/www/html/.claude/worktrees/x\" -- bash -c 'echo \$\$ > /tmp/mcp-cancel-mcp-call.test.pid; trap \"rm -f /tmp/mcp-cancel-mcp-call.test.pid\" EXIT; vendor/bin/phpunit'"
 }
 
-# The composer shortcut belongs to the launch root and nowhere else: `ddev
-# composer` re-execs composer at ddev's own project root and takes no -d, so a
-# worktree call routed through it would run against the launch tree while the
-# banner attributes the result to the worktree. Both sides are asserted, and
-# the launch-root side pins the argv byte for byte.
+# Every ddev call runs through the raw exec wrapper with an explicit workdir,
+# including composer: the PID capture needs a bash -c script and `ddev composer`
+# takes no -d. Both sides are asserted, and the launch-root side pins the argv
+# byte for byte.
 @test "wrap_command ddev: an unscoped composer call against a worktree names the resolved workdir" {
     LINT_ENV="ddev"
     LINT_WORKDIR="/var/www/html/.claude/worktrees/x"
@@ -1048,17 +1066,17 @@ _detect_merged_environment() {
     WORKTREE_EFFECTIVE_ROOT="${PROJECT_ROOT}/.claude/worktrees/x"
     run wrap_command "composer install"
     assert_success
-    assert_output 'ddev exec -d "/var/www/html/.claude/worktrees/x" composer install'
+    assert_output "ddev exec --raw -d \"/var/www/html/.claude/worktrees/x\" -- bash -c 'echo \$\$ > /tmp/mcp-cancel-mcp-call.test.pid; trap \"rm -f /tmp/mcp-cancel-mcp-call.test.pid\" EXIT; composer install'"
 }
 
-@test "wrap_command ddev: an unscoped composer call at the launch root keeps the shortcut" {
+@test "wrap_command ddev: an unscoped composer call at the launch root runs through the raw exec wrapper" {
     LINT_ENV="ddev"
     LINT_WORKDIR="/var/www/html"
     PROJECT_ROOT="${BATS_TEST_TMPDIR}/project"
     WORKTREE_EFFECTIVE_ROOT="${PROJECT_ROOT}"
     run wrap_command "composer install"
     assert_success
-    assert_output "ddev composer install"
+    assert_output "ddev exec --raw -d \"/var/www/html\" -- bash -c 'echo \$\$ > /tmp/mcp-cancel-mcp-call.test.pid; trap \"rm -f /tmp/mcp-cancel-mcp-call.test.pid\" EXIT; composer install'"
 }
 
 # ddev's own default directory is /var/www/html, so a configured ddev.workdir
@@ -1077,14 +1095,14 @@ _bind_ddev_workdir() {
     _bind_ddev_workdir "/var/www/html/shopware"
     run wrap_command "vendor/bin/phpunit"
     assert_success
-    assert_output 'ddev exec -d "/var/www/html/shopware" vendor/bin/phpunit'
+    assert_output "ddev exec --raw -d \"/var/www/html/shopware\" -- bash -c 'echo \$\$ > /tmp/mcp-cancel-mcp-call.test.pid; trap \"rm -f /tmp/mcp-cancel-mcp-call.test.pid\" EXIT; vendor/bin/phpunit'"
 }
 
 @test "wrap_command ddev: an unscoped composer call at the launch root names a non-default ddev.workdir" {
     _bind_ddev_workdir "/var/www/html/shopware"
     run wrap_command "composer install"
     assert_success
-    assert_output 'ddev exec -d "/var/www/html/shopware" composer install'
+    assert_output "ddev exec --raw -d \"/var/www/html/shopware\" -- bash -c 'echo \$\$ > /tmp/mcp-cancel-mcp-call.test.pid; trap \"rm -f /tmp/mcp-cancel-mcp-call.test.pid\" EXIT; composer install'"
 }
 
 # A server with the worktree module answers a launch-root call from the workdir
@@ -1097,5 +1115,5 @@ _bind_ddev_workdir() {
 
     run wrap_command "composer install"
     assert_success
-    assert_output 'ddev exec -d "/var/www/html/shopware" composer install'
+    assert_output "ddev exec --raw -d \"/var/www/html/shopware\" -- bash -c 'echo \$\$ > /tmp/mcp-cancel-mcp-call.test.pid; trap \"rm -f /tmp/mcp-cancel-mcp-call.test.pid\" EXIT; composer install'"
 }

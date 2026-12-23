@@ -17,13 +17,13 @@
 # a scope they converge on the same package directory.
 
 set -euo pipefail
-shopt -s inherit_errexit 2>/dev/null || true
+shopt -s inherit_errexit
 
 # tool_worktree_prepare - MCP tool function
 tool_worktree_prepare() {
     local args="${1:-}"
 
-    worktree_enter "${args}" || return 1
+    worktree_root_banner
 
     local scope_arg
     scope_arg=$(echo "${args}" | jq -r '.scope // empty' 2>/dev/null || echo "")

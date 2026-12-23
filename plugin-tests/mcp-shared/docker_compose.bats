@@ -17,6 +17,10 @@ setup() {
     COMPOSE_WORKDIR_OVERRIDE=""
     COMPOSE_FILE_OVERRIDE=""
     PROJECT_ROOT="${BATS_TEST_TMPDIR}"
+    # The per-call directory the SDK gives every tool call; a compose query
+    # keeps its stderr there.
+    export MCP_CALL_TMPDIR="${BATS_TEST_TMPDIR}/mcp-call.test/tmp"
+    mkdir -p "${MCP_CALL_TMPDIR}"
     # A test here constructs container commands; none of them may run one. This
     # is what makes that a property of the suite rather than of each fixture,
     # since a stub that falls through with `command docker "$@"` bypasses a
@@ -521,7 +525,7 @@ JSONEOF
     _compose_resolve_workdir() { echo "/var/www/html"; }
     run _compose_wrap_command "vendor/bin/phpstan analyse"
     assert_success
-    assert_output "docker exec -i \"shopware-web-1\" bash -c 'cd /var/www/html && vendor/bin/phpstan analyse'"
+    assert_output "docker exec -i \"shopware-web-1\" bash -c 'echo \$\$ > /tmp/mcp-cancel-mcp-call.test.pid; trap \"rm -f /tmp/mcp-cancel-mcp-call.test.pid\" EXIT; cd /var/www/html && vendor/bin/phpstan analyse'"
 }
 
 @test "_compose_wrap_command: a container name carrying a command separator becomes one quoted argument" {
@@ -530,7 +534,7 @@ JSONEOF
     _compose_resolve_workdir() { printf '%s\n' "/var/www/html"; }
     run _compose_wrap_command "vendor/bin/phpstan analyse"
     assert_success
-    assert_output "docker exec -i \"web; id\" bash -c 'cd /var/www/html && vendor/bin/phpstan analyse'"
+    assert_output "docker exec -i \"web; id\" bash -c 'echo \$\$ > /tmp/mcp-cancel-mcp-call.test.pid; trap \"rm -f /tmp/mcp-cancel-mcp-call.test.pid\" EXIT; cd /var/www/html && vendor/bin/phpstan analyse'"
 }
 
 @test "_compose_wrap_command: propagates prerequisite check failure" {
@@ -575,7 +579,7 @@ JSONEOF
     JS_CONTEXT="admin"
     run _compose_wrap_npm_command "npm run lint"
     assert_success
-    assert_output "docker exec -i \"shopware-web-1\" bash -c 'cd /var/www/html/src/Administration/Resources/app/administration && npm run lint'"
+    assert_output "docker exec -i \"shopware-web-1\" bash -c 'echo \$\$ > /tmp/mcp-cancel-mcp-call.test.pid; trap \"rm -f /tmp/mcp-cancel-mcp-call.test.pid\" EXIT; cd /var/www/html/src/Administration/Resources/app/administration && npm run lint'"
 }
 
 @test "_compose_wrap_npm_command: appends storefront JS context path" {
@@ -585,7 +589,7 @@ JSONEOF
     JS_CONTEXT="storefront"
     run _compose_wrap_npm_command "npm run lint:js"
     assert_success
-    assert_output "docker exec -i \"shopware-web-1\" bash -c 'cd /var/www/html/src/Storefront/Resources/app/storefront && npm run lint:js'"
+    assert_output "docker exec -i \"shopware-web-1\" bash -c 'echo \$\$ > /tmp/mcp-cancel-mcp-call.test.pid; trap \"rm -f /tmp/mcp-cancel-mcp-call.test.pid\" EXIT; cd /var/www/html/src/Storefront/Resources/app/storefront && npm run lint:js'"
 }
 
 @test "_compose_wrap_npm_command: a container name carrying a command separator becomes one quoted argument" {
@@ -595,7 +599,7 @@ JSONEOF
     JS_CONTEXT="admin"
     run _compose_wrap_npm_command "npm run lint"
     assert_success
-    assert_output "docker exec -i \"web; id\" bash -c 'cd /var/www/html/src/Administration/Resources/app/administration && npm run lint'"
+    assert_output "docker exec -i \"web; id\" bash -c 'echo \$\$ > /tmp/mcp-cancel-mcp-call.test.pid; trap \"rm -f /tmp/mcp-cancel-mcp-call.test.pid\" EXIT; cd /var/www/html/src/Administration/Resources/app/administration && npm run lint'"
 }
 
 @test "_compose_wrap_npm_command: a scoped call composes its path through get_js_workdir" {
@@ -607,7 +611,7 @@ JSONEOF
     SCOPE_JS_SUBDIR="tests/jest/administration"
     run _compose_wrap_npm_command "npm run unit"
     assert_success
-    assert_output "docker exec -i \"shopware-web-1\" bash -c 'cd /var/www/html/custom/plugins/X/tests/jest/administration && npm run unit'"
+    assert_output "docker exec -i \"shopware-web-1\" bash -c 'echo \$\$ > /tmp/mcp-cancel-mcp-call.test.pid; trap \"rm -f /tmp/mcp-cancel-mcp-call.test.pid\" EXIT; cd /var/www/html/custom/plugins/X/tests/jest/administration && npm run unit'"
 }
 
 # The base resolved at call time is bound for the composition and then given

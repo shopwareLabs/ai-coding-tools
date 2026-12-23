@@ -82,15 +82,6 @@ teardown() {
     assert_output --partial "Refusing to run: arguments contain a line break, which cannot be embedded in a single command."
 }
 
-# --- Malformed top-level arguments are refused, not silently defaulted ---
-
-@test "coverage_gaps: malformed top-level JSON is refused rather than defaulting silently" {
-    exec_command() { echo "exec_command must not be reached"; }
-    run tool_phpunit_coverage_gaps '{not valid json'
-    assert_failure
-    assert_output --partial 'Refusing to run: the tool call'"'"'s own arguments do not parse as a JSON object, so "project_root" could not be read from them.'
-}
-
 # --- Basic parsing ---
 
 @test "coverage_gaps: two files both appear in output" {

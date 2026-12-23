@@ -26,9 +26,14 @@
 #   worktree_launch_common_init   - record the launch root's common git dir
 #   worktree_state_cleanup        - remove it; from server.sh's EXIT trap
 #   worktree_launch_hydrate       - give an unbound server its bound launch globals
-#   worktree_enter <args>         - resolve the effective root and banner it
-#   worktree_resolve_root <args>  - the resolution half of worktree_enter
-#   worktree_root_banner          - the banner half of worktree_enter
+#   mcp_before_tool_call <tool> <args>
+#                                 - the SDK's before-tool hook: resolve the
+#                                   effective root for every tool except
+#                                   set_project_root and cwd
+#   worktree_resolve_root <args>  - resolve the effective root for one call
+#   worktree_root_banner          - name that root; every tool the hook
+#                                   resolves for calls it before any output
+#                                   or command
 #   worktree_assert_dependencies [php|js]
 #                                 - check the dependencies a tool needs are
 #                                   installed; the kind defaults to the server's
@@ -40,7 +45,7 @@
 #   tool_cwd <args>               - MCP tool: report the resolution state
 
 set -euo pipefail
-shopt -s inherit_errexit 2>/dev/null || true  # Bash 4.4+
+shopt -s inherit_errexit
 
 # The launch root is the effective root until a call resolves otherwise.
 WORKTREE_EFFECTIVE_ROOT="${PROJECT_ROOT:-}"
@@ -67,9 +72,7 @@ WORKTREE_CANONICAL_LAUNCH=""
 WORKTREE_VALIDATED_ENVIRONMENT=""
 WORKTREE_MAP_MESSAGE=""
 
-# The derivation's own temp file, and the refusal it holds. Both belong to the
-# call that ran the derivation; see _worktree_run_derivation.
-WORKTREE_DERIVATION_LOG=""
+# The refusal the last derivation left; see _worktree_run_derivation.
 WORKTREE_DERIVATION_MESSAGE=""
 
 WORKTREE_SELECTED_CONFIG_FILE="${LINT_CONFIG_FILE:-}"
@@ -384,16 +387,19 @@ _worktree_gitdir_linkage() {
 
 # _worktree_classify_root_charset <root> <environment>
 # The class of character that keeps a root out of a container command, for the
-# four environments whose wrapper embeds a working directory inside a
-# single-quoted `bash -c` string. Nothing is quoted at that position, so a space
-# ends the directory name — `cd /a b` changes to /a and then runs a command
-# named b — and every character the container's shell acts on becomes syntax.
+# container environments. For docker, docker-compose and vagrant the wrapper
+# embeds the working directory unquoted inside a single-quoted `bash -c` string,
+# so a space ends the directory name — `cd /a b` changes to /a and then runs a
+# command named b — and every character the container's shell acts on becomes
+# syntax. The ddev wrapper passes the directory as a quoted `-d` argument, but
+# the same root charset applies there too, so validation answers the same way in
+# all four environments.
 #
 # The set is READ from the shared environment module rather than restated here,
 # so this and the guard the wrappers themselves apply cannot answer differently
-# about the same value. It is the wider of the two: the guard applies it to a
-# worktree root under ddev only, because that is where a value is parsed twice,
-# while this applies it under all four.
+# about the same value. The guard applies that metacharacter set to tool values
+# under ddev only; this check applies it to a root under all four container
+# environments.
 #
 # Native is deliberately outside the case: its wrapper emits no `cd` and no
 # directory at all, so a space or a metacharacter in the root reaches no shell.
@@ -692,14 +698,6 @@ worktree_release_owned_temp() {
     if [[ -n "${WORKTREE_OWNED_TEMP_FILE}" ]]; then
         rm -f -- "${WORKTREE_OWNED_TEMP_FILE}"
         WORKTREE_OWNED_TEMP_FILE=""
-    fi
-
-    # The derivation's own temp file, which holds a refusal rather than a
-    # configuration and is removed here for the same reason: it may only be
-    # removed by the call that created it, and this is that call's cleanup.
-    if [[ -n "${WORKTREE_DERIVATION_LOG}" ]]; then
-        rm -f -- "${WORKTREE_DERIVATION_LOG}"
-        WORKTREE_DERIVATION_LOG=""
     fi
 
     return 0
@@ -1349,9 +1347,14 @@ _worktree_is_launch_root() {
 }
 
 # worktree_resolve_root <arguments JSON>
-# The resolution half of worktree_enter: the call's own project_root argument,
-# then sticky_root from the state file, then the launch root in PROJECT_ROOT.
-# An unbound server is hydrated first and refuses every call until it is bound.
+# Resolves the effective root for one call: the call's own project_root
+# argument, then sticky_root from the state file, then the launch root in
+# PROJECT_ROOT. An unbound server is hydrated first and refuses every call
+# until it is bound. Reached in production through mcp_before_tool_call.
+#
+# Call it directly as a statement, never through a command substitution:
+# resolution sets the effective root, rebinds LINT_WORKDIR and changes the
+# working directory, and a subshell would discard all three.
 # Args: $1 = the tool call's arguments JSON
 # Globals: sets WORKTREE_EFFECTIVE_ROOT, WORKTREE_ROOT_SOURCE and LINT_WORKDIR;
 #          reads PROJECT_ROOT; the launch globals worktree_launch_hydrate sets
@@ -1426,11 +1429,13 @@ worktree_resolve_root() {
     fi
 
     # The merged-config temp file _worktree_select_config may have just created
-    # belongs to THIS call. The handler dispatches every tool inside an explicit
-    # subshell, so a trap installed here fires when that subshell ends and
-    # cannot reach the server's own EXIT trap — which is what lets it replace a
-    # release call at every return path of every tool function. Installed only
-    # on this branch; asserted by worktree_resolution.bats.
+    # belongs to THIS call. The SDK runs the before-tool hook that calls this
+    # and the tool in one subshell per call, sharing one EXIT trap, so a trap
+    # installed here fires when the call ends — after the tool — and cannot
+    # reach the server's own EXIT trap. That is what lets it replace a release
+    # call at every return path of every tool function; a tool that installed
+    # an EXIT trap of its own would replace this one. Installed only on this
+    # branch; asserted by worktree_resolution.bats.
     trap 'worktree_release_owned_temp' EXIT
 
     if ! _worktree_bind_call_environment; then
@@ -1573,16 +1578,17 @@ _worktree_map_call_environment() {
 # shell: wrapping the call in a command substitution would discard the derived
 # values along with the subshell. Its refusal therefore goes to a file rather
 # than to a pipe, and stderr is folded in because the docker arm writes its
-# refusal there — that arm is shared with the startup path, where stdout is the
-# protocol stream and a message printed to it would corrupt the frame.
+# refusal there. The file sits in the per-call directory, which the SDK removes
+# when the call ends, so no path through here removes it.
 # The message goes to a global for the same reason the seam writes its results
 # into the calling shell: a caller that read it through a command substitution
 # would lose the derived scalars to the subshell, and one that redirected the
 # seam's output to a pipe would have to leave those assignments behind anyway.
 # Args: $1 = the configuration file, $2 = the environment it declares
-# Globals: writes LINT_WORKDIR, DOCKER_CONTAINER, COMPOSE_SERVICE,
-#          COMPOSE_WORKDIR_OVERRIDE, COMPOSE_FILE_OVERRIDE; sets
-#          WORKTREE_DERIVATION_MESSAGE on failure and clears it on success
+# Globals: reads MCP_CALL_TMPDIR through call_temp_file; writes LINT_WORKDIR,
+#          DOCKER_CONTAINER, COMPOSE_SERVICE, COMPOSE_WORKDIR_OVERRIDE,
+#          COMPOSE_FILE_OVERRIDE; sets WORKTREE_DERIVATION_MESSAGE on failure
+#          and clears it on success
 # Returns: 0 on success, 1 otherwise
 _worktree_run_derivation() {
     local config_file="$1"
@@ -1590,19 +1596,13 @@ _worktree_run_derivation() {
 
     WORKTREE_DERIVATION_MESSAGE=""
 
-    local log rc=0
-    log=$(mktemp "${TMPDIR:-/tmp}/worktree-derivation.XXXXXX") || rc=$?
-    if [[ "${rc}" -ne 0 || -z "${log}" ]]; then
-        WORKTREE_DERIVATION_MESSAGE="Refusing to run against \"${WORKTREE_EFFECTIVE_ROOT}\": a temporary file could not be created under ${TMPDIR:-/tmp}, so the \"${environment}\" environment declared by ${config_file} cannot be derived."
+    local log
+    if ! log=$(call_temp_file worktree-derivation); then
+        WORKTREE_DERIVATION_MESSAGE="${log} The \"${environment}\" environment declared by ${config_file} cannot be derived for \"${WORKTREE_EFFECTIVE_ROOT}\" without it."
         return 1
     fi
 
-    # Recorded before the seam runs and removed by worktree_release_owned_temp,
-    # which the dispatch subshell's EXIT trap calls, so a signal arriving while
-    # the seam runs does not leave the file behind.
-    WORKTREE_DERIVATION_LOG="${log}"
-
-    rc=0
+    local rc=0
     _set_workdir_from_config "${WORKTREE_EFFECTIVE_ROOT}" "${config_file}" "${environment}" > "${log}" 2>&1 || rc=$?
 
     if [[ "${rc}" -ne 0 ]]; then
@@ -1616,8 +1616,6 @@ _worktree_run_derivation() {
         return 1
     fi
 
-    rm -f -- "${log}"
-    WORKTREE_DERIVATION_LOG=""
     return 0
 }
 
@@ -1673,25 +1671,30 @@ _worktree_probe_root() {
     return 0
 }
 
-# worktree_enter <arguments JSON>
-# Resolves the effective root for this call and names it in the banner. The
-# first statement of every tool function except set_project_root and cwd —
-# ludtwig's two tools reach it through _ludtwig_run instead.
+# mcp_before_tool_call <tool name> <arguments JSON>
+# The before-tool hook the bash MCP SDK runs ahead of every dispatched tool. It
+# runs in the call's own subshell, in the same shell as the tool, so the
+# effective root, the rebound LINT_WORKDIR and the working directory resolution
+# leaves behind reach the tool. set_project_root and cwd are skipped: they
+# manage the root rather than run against it, and must keep working while the
+# sticky root names a directory that no longer resolves.
 #
-# Call it directly as a statement, never through a command substitution:
-# resolution sets the effective root, rebinds LINT_WORKDIR and changes the
-# working directory, and a subshell would discard all three. Its refusal goes to
-# the caller's own stdout, which is the tool result.
-# Args: $1 = the tool call's arguments JSON
+# The SDK discards the hook's output when it returns 0, so the banner cannot be
+# printed here; each tool prints it with worktree_root_banner. On a non-zero
+# return the SDK does not run the tool and answers with this output as the
+# call's error result.
+# Args: $1 = the tool name, $2 = the tool call's arguments JSON
 # Globals: as worktree_resolve_root
-# Stdout: the banner on success, one sentence naming the failure otherwise
-# Returns: 0 when the call may proceed, 1 otherwise
-worktree_enter() {
-    if ! worktree_resolve_root "$1"; then
-        return 1
-    fi
-    worktree_root_banner
-    return 0
+# Stdout: nothing on success, one sentence naming the failure otherwise
+# Returns: 0 when the tool may run, 1 otherwise
+mcp_before_tool_call() {
+    case "$1" in
+        set_project_root|cwd)
+            return 0
+            ;;
+    esac
+
+    worktree_resolve_root "$2"
 }
 
 # _worktree_dependency_workdir <kind>
@@ -1731,7 +1734,7 @@ _worktree_dependency_workdir() {
 
 # worktree_assert_dependencies [kind]
 # Called after resolve_scope in tools that have a scope, and directly after
-# worktree_enter in those that do not. It has to run after scope resolution:
+# the banner in those that do not. It has to run after scope resolution:
 # the JS working directory carries SCOPE_CWD[/SCOPE_JS_SUBDIR], so measuring it
 # before SCOPE_CWD is set examines the unscoped path and refuses a valid
 # worktree.
@@ -1981,6 +1984,10 @@ worktree_assert_paths_within_root() {
 }
 
 # worktree_root_banner
+# Called by every tool mcp_before_tool_call resolves for, before the tool
+# writes any output or runs any command — ludtwig's two tools reach it through
+# _ludtwig_run instead. The hook resolves the root but cannot print this line
+# itself: the SDK discards the output of a hook that returns 0.
 # Globals: reads WORKTREE_EFFECTIVE_ROOT, WORKTREE_ROOT_SOURCE
 # Stdout: one line naming the tree the result refers to, so it is visible in
 #         the transcript
@@ -1994,8 +2001,8 @@ worktree_root_banner() {
 
 # tool_set_project_root <arguments JSON>
 # Sets or clears the sticky project root, which outlives the call that writes
-# it. It does not call worktree_enter, so it still works when sticky_root names
-# a directory that no longer exists — the state after ExitWorktree with remove,
+# it. mcp_before_tool_call skips it, so it still works when sticky_root names a
+# directory that no longer exists — the state after ExitWorktree with remove,
 # and the state the exit reminder has to recover from.
 #
 # A root it accepts is one every later call will accept: it runs the same
@@ -2087,15 +2094,14 @@ tool_set_project_root() {
     WORKTREE_EFFECTIVE_ROOT="${root}"
     WORKTREE_ROOT_SOURCE="sticky"
 
-    # The merged-config temp file _worktree_validate_root creates below, and the
-    # derivation log _worktree_bind_call_environment creates after it, belong to
-    # THIS call. This tool is not reached through worktree_resolve_root, so
-    # without its own trap a call cancelled between those two leaves the file
-    # behind — and the handler already dispatches every tool inside an explicit
-    # subshell, so a trap installed here fires when that subshell ends and
-    # cannot reach the server's own EXIT trap. Installed ahead of validation
-    # rather than after it, because validation is what creates the merged file.
-    # The clear path above writes no temp file and installs nothing.
+    # The merged-config temp file _worktree_validate_root creates below belongs
+    # to THIS call. This tool is not reached through worktree_resolve_root, so
+    # without its own trap a call cancelled after validation leaves the file
+    # behind — and the SDK runs every call in a subshell of its own, so a trap
+    # installed here fires when that subshell ends and cannot reach the
+    # server's own EXIT trap. Installed ahead of validation rather than after
+    # it, because validation is what creates the merged file. The clear path
+    # above writes no temp file and installs nothing.
     trap 'worktree_release_owned_temp' EXIT
 
     if ! _worktree_validate_root "${root}"; then
@@ -2183,11 +2189,11 @@ tool_cwd() {
     fi
     WORKTREE_ENV_WORKDIR=""
     if [[ "${effective}" != "${PROJECT_ROOT}" ]]; then
-        # Validation and the derivation below both create call-owned temp files
-        # on this path, and this tool is not reached through
-        # worktree_resolve_root, so it installs the same dispatch-subshell trap
-        # itself: a report cancelled mid-way otherwise leaves them behind. A
-        # launch-root call creates none and installs nothing.
+        # Validation creates a call-owned merged-config temp file on this path,
+        # and this tool is not reached through worktree_resolve_root, so it
+        # installs the same call-subshell trap itself: a report cancelled
+        # mid-way otherwise leaves the file behind. A launch-root call creates
+        # none and installs nothing.
         trap 'worktree_release_owned_temp' EXIT
         if _worktree_validate_root "${effective}"; then
             # The same binding prefix worktree_resolve_root performs for a

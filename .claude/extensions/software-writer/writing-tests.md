@@ -3,7 +3,7 @@
 - `project.stacks` =
   | Stack | Where | Toolchain |
   |---|---|---|
-  | bash | `plugins/*/hooks/scripts/`, `plugins/*/mcp-server-*/`, `plugins/*/shared/`, `templates/`, `.github/scripts/`, `plugin-tests/**/*.bats` | bash 4.0+ for MCP servers, 4.4+ for `test-writing` (`local -`); bash 3.2+ for `.github/scripts/`; `jq`; ShellCheck v0.11.0 in CI |
+  | bash | `plugins/*/hooks/scripts/`, `plugins/*/mcp-server-*/`, `plugins/*/shared/`, `templates/`, `.github/scripts/`, `plugin-tests/**/*.bats` | bash 5.1+ for MCP servers and the modules they source (the vendored SDK refuses older bash); bash 3.2+ for `.github/scripts/`; `jq`; ShellCheck v0.11.0 in CI |
   | python (`agent-skills-export/`) | `agent-skills-export/src/`, `agent-skills-export/tests/` | A separate `uv` project with its own lockfile, its own ruff (adds `C4 ARG PTH`, **ignores `E501`**), and its own mypy `strict`. |
 
   No other stack is in play. PHP, TypeScript, and Twig appear only as the *subjects* the plugins operate on in other repositories, never as source here.

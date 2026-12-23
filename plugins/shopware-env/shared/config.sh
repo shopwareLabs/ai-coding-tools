@@ -21,7 +21,7 @@
 #        after any other outcome.
 
 set -euo pipefail
-shopt -s inherit_errexit 2>/dev/null || true  # Bash 4.4+
+shopt -s inherit_errexit
 
 if [[ -z "${CONFIG_PREFIX:-}" ]]; then
     echo "ERROR: CONFIG_PREFIX must be set before sourcing config.sh" >&2

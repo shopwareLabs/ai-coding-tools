@@ -41,20 +41,22 @@ teardown() {
     unset LAUNCH_ROOT WORKTREE_ROOT OUTSIDE_ROOT
 }
 
-# Generates a script that sources one server whole, then calls every tool_*
-# function defined in that process — `compgen -A function tool_` builds the
-# enumeration from the live function set, so a tool added later is covered
-# without being told to — with the given project_root, and reports where each
-# one ended up.
+# Generates a script that sources one server whole, then dispatches a
+# tools/call to every tool_* function defined in that process through the
+# vendored SDK's handle_tools_call — the path a client's call takes, before-tool
+# hook included — with the given project_root, and reports where each one ended
+# up. `compgen -A function tool_` builds the enumeration from the live function
+# set, so a tool added later is covered without being told to.
 #
-# The signal is the working directory the tool's command would have run in.
-# This file is the per-tool positive coverage for that signal on all three
-# servers; worktree_php_tools.bats and worktree_js_tools.bats keep only what is
-# not scanned here (a failed clover read, and the derived npm working
-# directory). Nothing here names worktree_enter or any other function inside the resolution
-# path: hoisting the resolution into the dispatcher, renaming it, or splitting
-# it keeps this suite passing as long as the command still runs in the directory
-# the caller asked for.
+# The signal is the working directory the tool's command would have run in,
+# plus the call's result: a call that ran names the worktree in its banner, and
+# a refused one carries the refusal as an error result. This file is the
+# per-tool positive coverage for that signal on all three servers;
+# worktree_php_tools.bats and worktree_js_tools.bats keep only what is not
+# scanned here (a failed clover read, and the derived npm working directory).
+# Nothing here names any function inside the resolution path: renaming it,
+# splitting it or moving it keeps this suite passing as long as the command
+# still runs in the directory the caller asked for.
 #
 # Args: $1 = server dir name, $2 = JS_CONTEXT value or empty for PHP,
 #       $3 = the project_root to pass, $4 = "positive" or "negative"
@@ -80,7 +82,11 @@ TARGET_ROOT=$(printf '%q' "${project_root}")
 SCAN_MODE=$(printf '%q' "${mode}")
 EXEMPT_TOOLS="tool_set_project_root tool_cwd"
 TOOLS_JSON="\${PLUGIN_DIR}/${server_dir}/tools.json"
-log() { :; }
+MCP_TOOLS_LIST_FILE="\${TOOLS_JSON}"
+MCP_LOG_FILE=/dev/null
+# Sourced first, as server.sh does. From here on fd 1 is stderr, which the
+# bats run captures together with stdout.
+source "\${PLUGIN_DIR}/shared/mcpserver_core.sh"
 source "\${PLUGIN_DIR}/shared/config.sh"
 source "\${PLUGIN_DIR}/shared/environment.sh"
 source "\${PLUGIN_DIR}/shared/js_paths.sh"
@@ -159,15 +165,26 @@ for fn in $(compgen -A function tool_); do
     esac
 
     args="{\"project_root\":\"${TARGET_ROOT}\"${TOOL_EXTRA_ARGS[${fn}]:-}}"
+    params=$(jq -nc --arg name "${fn#tool_}" --argjson arguments "${args}" '{name: $name, arguments: $arguments}')
     : > "${CALLS_FILE}"
-    rc=0
-    ( "${fn}" "${args}" >/dev/null 2>&1 ) || rc=$?
+    response=$(handle_tools_call 1 "${params}")
+    is_error=$(jq -r '.result.isError' <<< "${response}")
+    text=$(jq -r '.result.content[0].text // empty' <<< "${response}")
+
+    # A JSON-RPC error instead of a tool result: the call never reached the
+    # tool's dispatch, so neither verdict below could be read from it.
+    if [[ "${is_error}" != "true" && "${is_error}" != "false" ]]; then
+        printf 'NO-RESULT %s %s\n' "${fn}" "${response}"
+        continue
+    fi
 
     if [[ "${SCAN_MODE}" == "negative" ]]; then
         if [[ -s "${CALLS_FILE}" ]]; then
             printf 'RAN-ANYWAY %s\n' "${fn}"
-        elif [[ "${rc}" -eq 0 ]]; then
+        elif [[ "${is_error}" == "false" ]]; then
             printf 'SILENT-PASS %s\n' "${fn}"
+        elif [[ "${text}" != "Error executing ${fn#tool_}: Refusing to run"* ]]; then
+            printf 'REFUSED-WITHOUT-REASON %s %s\n' "${fn}" "${text}"
         else
             printf 'REFUSED %s\n' "${fn}"
         fi
@@ -178,6 +195,8 @@ for fn in $(compgen -A function tool_); do
         printf 'NO-COMMAND %s\n' "${fn}"
     elif [[ "$(head -n 1 -- "${CALLS_FILE}")" != "[cwd=${TARGET_ROOT}][workdir=${TARGET_ROOT}]" ]]; then
         printf 'WRONG-DIRECTORY %s %s\n' "${fn}" "$(head -n 1 -- "${CALLS_FILE}")"
+    elif [[ "${text}" != *"Project root: ${TARGET_ROOT} (call)"* ]]; then
+        printf 'NO-BANNER %s\n' "${fn}"
     else
         printf 'OK %s\n' "${fn}"
     fi
@@ -196,6 +215,8 @@ BODY
     refute_output --partial "UNDECLARED-TOOL"
     refute_output --partial "NO-COMMAND"
     refute_output --partial "WRONG-DIRECTORY"
+    refute_output --partial "NO-BANNER"
+    refute_output --partial "NO-RESULT"
     assert_output --partial "OK tool_phpstan_analyze"
     assert_output --partial "OK tool_phpunit_coverage_gaps"
     assert_output --partial "OK tool_console_run"
@@ -208,6 +229,8 @@ BODY
     refute_output --partial "UNDECLARED-TOOL"
     refute_output --partial "NO-COMMAND"
     refute_output --partial "WRONG-DIRECTORY"
+    refute_output --partial "NO-BANNER"
+    refute_output --partial "NO-RESULT"
     assert_output --partial "OK tool_lint_all"
     assert_output --partial "OK tool_lint_twig"
     assert_output --partial "OK tool_unit_setup"
@@ -221,6 +244,8 @@ BODY
     refute_output --partial "UNDECLARED-TOOL"
     refute_output --partial "NO-COMMAND"
     refute_output --partial "WRONG-DIRECTORY"
+    refute_output --partial "NO-BANNER"
+    refute_output --partial "NO-RESULT"
     assert_output --partial "OK tool_webpack_build"
     assert_output --partial "OK tool_ludtwig_check"
     assert_output --partial "OK tool_ludtwig_fix"
@@ -240,6 +265,8 @@ BODY
     refute_output --partial "UNDECLARED-TOOL"
     refute_output --partial "RAN-ANYWAY"
     refute_output --partial "SILENT-PASS"
+    refute_output --partial "REFUSED-WITHOUT-REASON"
+    refute_output --partial "NO-RESULT"
     assert_output --partial "REFUSED tool_phpstan_analyze"
 }
 
@@ -250,6 +277,8 @@ BODY
     refute_output --partial "UNDECLARED-TOOL"
     refute_output --partial "RAN-ANYWAY"
     refute_output --partial "SILENT-PASS"
+    refute_output --partial "REFUSED-WITHOUT-REASON"
+    refute_output --partial "NO-RESULT"
     assert_output --partial "REFUSED tool_lint_all"
 }
 
@@ -260,5 +289,7 @@ BODY
     refute_output --partial "UNDECLARED-TOOL"
     refute_output --partial "RAN-ANYWAY"
     refute_output --partial "SILENT-PASS"
+    refute_output --partial "REFUSED-WITHOUT-REASON"
+    refute_output --partial "NO-RESULT"
     assert_output --partial "REFUSED tool_ludtwig_check"
 }

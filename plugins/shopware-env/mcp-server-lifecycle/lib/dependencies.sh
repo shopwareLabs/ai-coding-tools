@@ -2,27 +2,21 @@
 # install_dependencies tool implementation
 
 set -euo pipefail
-shopt -s inherit_errexit 2>/dev/null || true
+shopt -s inherit_errexit
 
 # Install the PHP and JavaScript dependencies the arguments select, in order.
 # Globals:
-#   Reads the environment resolve_lifecycle_env resolves.
+#   Reads the environment mcp_before_tool_call resolves.
 # Arguments:
 #   $1 - tool arguments as JSON: composer, administration, storefront and
-#        update booleans, plus the environment arguments
-#        resolve_lifecycle_env reads
+#        update booleans
 # Outputs:
 #   The output of every step run on stdout, and when a step fails the message
 #   naming it and its exit status; nothing when no flag selects a step
 # Returns:
-#   0 when every selected step succeeded, 1 on a failed step or an
-#   unresolvable environment
+#   0 when every selected step succeeded, 1 on a failed step
 tool_install_dependencies() {
     local args="$1"
-
-    if ! resolve_lifecycle_env "${args}"; then
-        return 1
-    fi
 
     local composer administration storefront update
     composer=$(echo "${args}" | jq -r '.composer // false' 2>/dev/null)
@@ -60,7 +54,7 @@ tool_install_dependencies() {
     fi
 
     local cmd output rc=0
-    for cmd in "${commands[@]+"${commands[@]}"}"; do
+    for cmd in "${commands[@]}"; do
         log "INFO" "install_dependencies: ${cmd}"
         output=$(exec_command "${cmd}") || rc=$?
         if [[ "${rc}" -ne 0 ]]; then

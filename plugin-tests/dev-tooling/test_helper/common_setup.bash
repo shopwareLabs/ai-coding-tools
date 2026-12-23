@@ -156,7 +156,7 @@ worktree_test_probe_was_attempted() {
     [[ -s "${WORKTREE_TEST_PROBE_LOG:-}" ]]
 }
 
-# Replace exec_command with a stub that answers worktree_enter's existence
+# Replace exec_command with a stub that answers worktree_resolve_root's existence
 # probe and nothing else. Under a container environment that probe would reach
 # a container CLI, which no suite here may execute; the answer it gives is the
 # argument, so a suite drives the probe's verdict without an environment.
@@ -184,6 +184,29 @@ stub_worktree_probe() {
         fi
         printf '%s\n' "${1}"
     }
+}
+
+# Call a tool function as the SDK dispatches a tools/call to it: the server's
+# mcp_before_tool_call first, in the same shell so the root it resolves and the
+# directory it enters reach the tool, then the tool. A hook that refuses ends
+# the call with its own output; a hook that passes has its output discarded.
+# worktree_conformance.bats runs the real dispatch; this is for a suite that
+# sources the modules into the test process and stubs what the tool executes.
+# Args: $1 = the tool function, $2 = the call's arguments JSON
+# Stdout: the tool's output, or the hook's refusal
+# Returns: the tool's status, or the hook's when it refuses
+dispatch_tool_call() {
+    local tool_fn="$1" args="$2"
+    local hook_output="${BATS_TEST_TMPDIR}/before-tool-hook.out"
+
+    local rc=0
+    mcp_before_tool_call "${tool_fn#tool_}" "${args}" > "${hook_output}" 2>&1 || rc=$?
+    if [[ "${rc}" -ne 0 ]]; then
+        cat -- "${hook_output}"
+        return "${rc}"
+    fi
+
+    "${tool_fn}" "${args}"
 }
 
 # Shared setup for PHP MCP tool tests.
@@ -328,13 +351,11 @@ LINTER
 }
 
 # Defines docker, vagrant and ddev as functions doing what each does with its
+# Defines docker, vagrant and ddev as functions doing what each does with its
 # argv. docker and vagrant hand their string to a shell. The ddev shim models
-# ddev/ddev main 94c92c96415f: `ddev npm` is the command file
-# pkg/ddevapp/global_dotddev_assets/commands/web/npm (`## ExecRaw: true`), and
-# cmd/ddev/cmd/commands.go:528 (`opts.RawCmd = append([]string{fullPath},
-# osArgs...)`) hands it argv unchanged; `ddev exec -d` joins argv,
-# double-quoting an argument holding a space, tab, line break, `"` or `#`
-# (quoteArgs), and parses the result with `bash -c` again.
+# `ddev exec --raw`: the wrapper passes --raw and an explicit bash -c script, so
+# the shim runs that script in the named -d directory, as ddev's RawCmd path
+# hands argv to the container without its own bash -c.
 _js_define_env_shims() {
     docker() { bash -c "${!#}"; }
     vagrant() { bash -c "$3"; }
@@ -344,16 +365,11 @@ _js_define_env_shims() {
             npm "$@"
             return
         fi
-        [[ "$1 $2" == "exec -d" ]] || return 92
-        local dir="$3" joined="" arg
-        shift 3
-        for arg in "$@"; do
-            if [[ "${arg}" == *[\"\ $'\t'$'\r'$'\n'\#]* ]]; then
-                arg="\"${arg//\"/\\\"}\""
-            fi
-            joined="${joined:+${joined} }${arg}"
-        done
-        bash -c "cd \"${dir}\" && ( ${joined} )"
+        [[ "$1 $2 $3" == "exec --raw -d" ]] || return 92
+        local dir="$4"
+        shift 5
+        [[ "$1" == "bash" && "$2" == "-c" ]] || return 92
+        ( cd "${dir}" && bash -c "$3" )
     }
 }
 
@@ -369,7 +385,7 @@ js_execute_in_env() {
     local env="$1" cmd="$2"
 
     # environment.sh resets LINT_WORKDIR when sourced; a tool call rebinds it
-    # through worktree_enter, and this helper calls no tool.
+    # through the before-tool hook, and this helper calls no tool.
     LINT_WORKDIR="${BATS_TEST_TMPDIR}"
     local package_dir bin_dir="${BATS_TEST_TMPDIR}/fake-bin"
     package_dir=$(get_js_workdir)

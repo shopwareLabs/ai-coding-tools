@@ -123,11 +123,8 @@ fi
 
 # Delete a report left behind by an earlier run, in the environment the next
 # run will write it in.
-# Issued as its own wrapped command and never chained onto another one: the ddev
-# wrapper puts only the leading command inside the container
-# (`ddev exec <first>; <rest>`), so a compound `cat …; rm …` deletes nothing —
-# the `rm` runs on the host while the file lives in the container. A single
-# command wraps correctly in every environment.
+# Issued as its own wrapped command and never chained onto another one, so the
+# delete's exit status stays separate from the test run it follows.
 # Args: $1 = report path
 # Stdout: the wrapper output when the delete failed, nothing otherwise
 # Returns: 0 when the path is known to be gone, 1 otherwise
@@ -259,7 +256,7 @@ _admin_jest_report_result() {
 tool_jest_run() {
     local args="$1"
 
-    worktree_enter "${args}" || return 1
+    worktree_root_banner
 
     local scope_arg
     scope_arg=$(echo "${args}" | jq -r '.scope // empty' 2>/dev/null || echo "")

@@ -67,6 +67,8 @@ fi
 
 # Source remaining modules
 source "${SHARED_DIR}/environment.sh"
+# Cancel hooks must exist in this dispatch shell; register one per declared tool.
+mcp_register_cancel_hooks "${MCP_TOOLS_LIST_FILE}"
 source "${SHARED_DIR}/js_paths.sh"
 source "${SHARED_DIR}/scope.sh"
 if launch_is_bound; then

@@ -13,12 +13,14 @@ setup() {
     LINT_CONFIG_FILE="${BATS_TEST_TMPDIR}/.mcp-php-tooling.json"
     echo '{"environment":"native"}' > "${LINT_CONFIG_FILE}"
     log() { :; }
+    export MCP_CALL_TMPDIR="${BATS_TEST_TMPDIR}/mcp-call.test/tmp"
+    mkdir -p "${MCP_CALL_TMPDIR}"
     source "${REPO_ROOT}/templates/mcp-shared/environment.sh"
 }
 
 teardown() {
     unset LINT_ENV LINT_WORKDIR DOCKER_CONTAINER SCOPE_CWD LINT_CONFIG_FILE \
-        JS_CONTEXT SCOPE_JS_SUBDIR PROJECT_ROOT WORKTREE_EFFECTIVE_ROOT
+        JS_CONTEXT SCOPE_JS_SUBDIR PROJECT_ROOT WORKTREE_EFFECTIVE_ROOT MCP_CALL_TMPDIR
 }
 
 # A directory whose name carries four of the characters the worktree module used
@@ -80,7 +82,7 @@ _make_hostile_dir() {
     SCOPE_CWD="custom/plugins/X"
     run wrap_command "vendor/bin/phpstan"
     assert_success
-    assert_output 'ddev exec -d "/var/www/html/custom/plugins/X" vendor/bin/phpstan'
+    assert_output "ddev exec --raw -d \"/var/www/html/custom/plugins/X\" -- bash -c 'echo \$\$ > /tmp/mcp-cancel-mcp-call.test.pid; trap \"rm -f /tmp/mcp-cancel-mcp-call.test.pid\" EXIT; vendor/bin/phpstan'"
 }
 
 @test "wrap_command ddev: scoped composer routes through ddev exec -d" {
@@ -89,7 +91,7 @@ _make_hostile_dir() {
     SCOPE_CWD="custom/plugins/X"
     run wrap_command "composer install"
     assert_success
-    assert_output 'ddev exec -d "/var/www/html/custom/plugins/X" composer install'
+    assert_output "ddev exec --raw -d \"/var/www/html/custom/plugins/X\" -- bash -c 'echo \$\$ > /tmp/mcp-cancel-mcp-call.test.pid; trap \"rm -f /tmp/mcp-cancel-mcp-call.test.pid\" EXIT; composer install'"
 }
 
 @test "get_js_workdir: no scope, admin context -> core admin path" {
@@ -208,7 +210,7 @@ _make_hostile_dir() {
     SCOPE_JS_SUBDIR=""
     run wrap_npm_command "npm run lint"
     assert_success
-    assert_output 'ddev exec -d "/var/www/html/custom/plugins/X" npm run lint'
+    assert_output "ddev exec --raw -d \"/var/www/html/custom/plugins/X\" -- bash -c 'echo \$\$ > /tmp/mcp-cancel-mcp-call.test.pid; trap \"rm -f /tmp/mcp-cancel-mcp-call.test.pid\" EXIT; npm run lint'"
 }
 
 # The JS working directory is a container path, so a host-side `cd` into it
@@ -223,5 +225,5 @@ _make_hostile_dir() {
     WORKTREE_EFFECTIVE_ROOT="${PROJECT_ROOT}"
     run wrap_npm_command "npm run lint"
     assert_success
-    assert_output 'ddev exec -d "/var/www/html/src/Storefront/Resources/app/storefront" npm run lint'
+    assert_output "ddev exec --raw -d \"/var/www/html/src/Storefront/Resources/app/storefront\" -- bash -c 'echo \$\$ > /tmp/mcp-cancel-mcp-call.test.pid; trap \"rm -f /tmp/mcp-cancel-mcp-call.test.pid\" EXIT; npm run lint'"
 }
