@@ -21,7 +21,17 @@
     { "name": "shopware-env", "source": "./plugins/shopware-env" },
     { "name": "code-migration", "source": "./plugins/code-migration" },
     { "name": "plugin-setup", "source": "./plugins/plugin-setup" },
-    { "name": "shopware-documentation", "source": "./plugins/shopware-documentation" }
+    { "name": "shopware-documentation", "source": "./plugins/shopware-documentation" },
+    {
+      "name": "sw",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/ShopwareOpenFoundations/sw-ai-sdk-suite.git",
+        "path": "sw-agentic-harness"
+      },
+      "description": "Shopware 6 agentic harness: sw-* skills and sub-agents for requirements, specs, implementation, verification and documentation. Maintained in ShopwareOpenFoundations/sw-ai-sdk-suite.",
+      "homepage": "https://github.com/ShopwareOpenFoundations/sw-ai-sdk-suite/tree/master/sw-agentic-harness"
+    }
   ],
   "renames": {
     "gh-tooling": null
