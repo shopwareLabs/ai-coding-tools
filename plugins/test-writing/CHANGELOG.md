@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- **The schema refuses a `build_rule_package` `review_unit` that ends in a newline.** The `review_unit` pattern ends in the lookahead `(?![\s\S])` instead of `$`, which in the handler's `jq` regex also matches before a trailing newline. Such a value is refused with `Invalid value(s): review_unit="<value>" does not match pattern ^(method|class-structure|class-bodies)(,(method|class-structure|class-bodies))*(?![\s\S]).` before the tool runs. The tool previously accepted such a value: command substitution stripped the newline, and the call ran as the value without it. The tool's own `review_unit` check and the `review_unit` normalization in `_filter_rules` are removed.
+
+### BREAKING CHANGE
+- **Both test-rules tools refuse a parameter their schema does not declare.** `get_rules` and `build_rule_package` set `additionalProperties: false` in `mcp-server-test-rules/tools.json`, so the vendored handler refuses such a call with `Unknown parameter(s): <name>. Allowed parameters: <list>.` before the tool runs. An undeclared parameter was ignored.
+
 ## [5.2.1] - 2026-09-16
 
 ### Changed

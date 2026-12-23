@@ -44,7 +44,8 @@
             "enum": ["method", "class-structure", "class-bodies"],
             "description": "Filter by the minimal evaluation input a rule's detection algorithm needs: 'method' (one test method body + its data provider), 'class-structure' (class shape only — no bodies), 'class-bodies' (multiple full method bodies together). Only used when ids is not provided."
           }
-        }
+        },
+        "additionalProperties": false
       }
     },
     {
@@ -65,7 +66,7 @@
           },
           "review_unit": {
             "type": "string",
-            "pattern": "^(method|class-structure|class-bodies)(,(method|class-structure|class-bodies))*$",
+            "pattern": "^(method|class-structure|class-bodies)(,(method|class-structure|class-bodies))*(?![\\s\\S])",
             "description": "One value or a comma-separated list of: method, class-structure, class-bodies (no spaces around the commas). Renders only rules whose review-unit is in the set (e.g. 'class-structure,class-bodies' for a whole-class fused track). Filters by the minimal evaluation input a rule's detection algorithm needs. Omit to include every review-unit."
           },
           "test_category": {
@@ -87,7 +88,8 @@
             "type": "boolean",
             "description": "When true, excludes rules marked scoped-review=exclude (whole-class concerns skipped in method-scoped reviews). When false or omitted, includes all rules."
           }
-        }
+        },
+        "additionalProperties": false
       }
     }
   ]

@@ -645,3 +645,47 @@ _write_typed_rule() {
     assert_success
     assert_output --partial "No rules match"
 }
+
+# ============================================================================
+# inputSchema, checked by the vendored SDK before build_rule_package runs. The
+# review_unit pattern is the only check on the list's shape; the tool trusts it.
+# ============================================================================
+
+# Put one argument set through the vendored SDK's validator against the
+# test-rules server's tools.json, the check the SDK runs before it dispatches.
+# Args: $1 = tool name, $2 = arguments JSON
+_validate_test_rules_call() {
+    MCP_TOOLS_LIST_FILE="${PLUGIN_DIR}/mcp-server-test-rules/tools.json"
+    # shellcheck source=/dev/null  # sourced for validate_tool_arguments only
+    source "${PLUGIN_DIR}/shared/mcpserver_core.sh"
+    validate_tool_arguments "$1" "$2"
+}
+
+@test "build_rule_package schema: an unknown parameter is refused" {
+    run _validate_test_rules_call "build_rule_package" '{"review_units":"method"}'
+    assert_failure
+    assert_output --partial "Unknown parameter(s): review_units"
+}
+
+@test "build_rule_package schema: a review_unit list of known units is accepted" {
+    run _validate_test_rules_call "build_rule_package" '{"review_unit":"class-structure,class-bodies"}'
+    assert_success
+    assert_output ""
+}
+
+# Args: $1 = arguments JSON whose review_unit the pattern refuses
+assert_review_unit_refused() {
+    run _validate_test_rules_call "build_rule_package" "$1"
+    assert_failure
+    assert_output --partial "Invalid value(s): review_unit="
+}
+
+bats_test_function --description "build_rule_package schema: refuses a review_unit list naming an unknown unit" \
+    -- assert_review_unit_refused '{"review_unit":"method,typo"}'
+
+bats_test_function --description "build_rule_package schema: refuses a review_unit list with a space after a comma" \
+    -- assert_review_unit_refused '{"review_unit":"class-structure, class-bodies"}'
+
+# jq's `$` also matches before a trailing newline; the pattern's end anchor must not.
+bats_test_function --description "build_rule_package schema: refuses a review_unit ending in a newline" \
+    -- assert_review_unit_refused '{"review_unit":"method\n"}'
