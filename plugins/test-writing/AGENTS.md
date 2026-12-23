@@ -32,8 +32,10 @@
 
 ```
 plugins/test-writing/
+├── .claude-plugin/plugin.json
 ├── README.md
 ├── AGENTS.md
+├── CHANGELOG.md
 ├── .mcp.json
 ├── agents/
 │   ├── test-generator.md
@@ -52,7 +54,7 @@ plugins/test-writing/
 │   ├── server.sh
 │   ├── config.json
 │   ├── tools.json
-│   └── lib/{build,common,get,survival}.sh
+│   └── lib/{build,common,get}.sh
 ├── shared/
 │   └── mcpserver_core.sh
 └── skills/
