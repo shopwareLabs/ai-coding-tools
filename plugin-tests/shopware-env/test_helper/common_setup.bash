@@ -53,6 +53,16 @@ setup_lifecycle_mcp_env() {
     source "${lib_path}"
 }
 
+# Put one argument set through the vendored SDK's validator against the
+# lifecycle server's tools.json, the check the SDK runs before it dispatches.
+# Args: $1 = tool name, $2 = arguments JSON
+validate_lifecycle_call() {
+    MCP_TOOLS_LIST_FILE="${PLUGIN_DIR}/mcp-server-lifecycle/tools.json"
+    # shellcheck source=/dev/null  # sourced for validate_tool_arguments only
+    source "${PLUGIN_DIR}/shared/mcpserver_core.sh"
+    validate_tool_arguments "$1" "$2"
+}
+
 setup() {
     unset MCP_PHP_TOOLING_CONFIG MCP_JS_TOOLING_CONFIG
     setup_config "php-tooling" '{"environment": "native"}'

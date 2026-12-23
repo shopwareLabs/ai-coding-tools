@@ -181,13 +181,6 @@ setup_plugin_env() {
     assert_output --partial "bin/console plugin:install \"SwagExample\" --activate"
 }
 
-@test "plugin_create: fails without plugin_name" {
-    setup_plugin_env
-    run tool_plugin_create '{"plugin_namespace": "SwagExample"}'
-    assert_failure
-    assert_output "Error: 'plugin_name' parameter is required"
-}
-
 @test "plugin_create: refuses a plugin_namespace holding a single quote" {
     setup_plugin_env
     local args
@@ -221,18 +214,58 @@ setup_plugin_env() {
     assert_output --partial "bin/console plugin:install \"SwagCommercial\" --activate"
 }
 
-@test "plugin_setup: fails without plugin_name" {
-    setup_plugin_env
-    run tool_plugin_setup '{}'
+# ============================================================================
+# inputSchema, checked by the vendored SDK before any tool runs
+# ============================================================================
+
+@test "lifecycle schema: an unknown parameter is refused" {
+    run validate_lifecycle_call "database_install" '{"environment": "native", "enviroment": "docker"}'
     assert_failure
-    assert_output "Error: 'plugin_name' parameter is required"
+    assert_output --partial "Unknown parameter(s): enviroment"
 }
 
-@test "plugin_setup: refuses a plugin_name that is not PascalCase" {
-    setup_plugin_env
-    run tool_plugin_setup '{"plugin_name": "SwagExample; id"}'
+@test "lifecycle schema: plugin_create without plugin_name is refused" {
+    run validate_lifecycle_call "plugin_create" '{"plugin_namespace": "SwagExample"}'
     assert_failure
-    assert_output "Error: plugin_name must be PascalCase (e.g., SwagExample)"
+    assert_output --partial "Missing required parameter(s): plugin_name"
+}
+
+@test "lifecycle schema: plugin_setup without plugin_name is refused" {
+    run validate_lifecycle_call "plugin_setup" '{"environment": "native"}'
+    assert_failure
+    assert_output --partial "Missing required parameter(s): plugin_name"
+}
+
+# Args: $1 = tool name, $2 = arguments JSON with a plugin_name the pattern refuses
+assert_plugin_name_refused() {
+    run validate_lifecycle_call "$1" "$2"
+    assert_failure
+    assert_output --partial "Invalid value(s): plugin_name="
+}
+
+bats_test_function --description "lifecycle schema: plugin_create refuses a plugin_name with a lowercase start" \
+    -- assert_plugin_name_refused plugin_create '{"plugin_name": "swagExample", "plugin_namespace": "SwagExample"}'
+
+bats_test_function --description "lifecycle schema: plugin_setup refuses a plugin_name with a lowercase start" \
+    -- assert_plugin_name_refused plugin_setup '{"plugin_name": "swagExample"}'
+
+bats_test_function --description "lifecycle schema: plugin_create refuses a plugin_name holding a shell metacharacter" \
+    -- assert_plugin_name_refused plugin_create '{"plugin_name": "SwagExample; id", "plugin_namespace": "SwagExample"}'
+
+bats_test_function --description "lifecycle schema: plugin_setup refuses a plugin_name holding a shell metacharacter" \
+    -- assert_plugin_name_refused plugin_setup '{"plugin_name": "SwagExample; id"}'
+
+# jq's `$` also matches before a trailing newline; the pattern's end anchor must not.
+bats_test_function --description "lifecycle schema: plugin_setup refuses a plugin_name ending in a newline" \
+    -- assert_plugin_name_refused plugin_setup '{"plugin_name": "SwagExample\n"}'
+
+bats_test_function --description "lifecycle schema: plugin_create refuses a plugin_name ending in a newline" \
+    -- assert_plugin_name_refused plugin_create '{"plugin_name": "SwagExample\n", "plugin_namespace": "SwagExample"}'
+
+@test "lifecycle schema: plugin_create accepts a PascalCase plugin_name" {
+    run validate_lifecycle_call "plugin_create" '{"plugin_name": "SwagCommercial", "plugin_namespace": "SwagCommercial"}'
+    assert_success
+    assert_output ""
 }
 
 # ============================================================================

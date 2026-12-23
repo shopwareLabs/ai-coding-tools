@@ -49,7 +49,7 @@ The `dev-environment-bootstrapping` skill activates automatically. It detects th
 
 ## 🗜️ Tools Reference
 
-All tools accept `environment`, `docker_service`, and `compose_file` as arguments; without a config file, `docker_service` is required when the `environment` argument is `docker` (the container name) or `docker-compose` (the compose service), and a call without it is refused. Commands then run in the default container working directory: `/var/www/html` for `docker` and `ddev`, `/vagrant` for `vagrant`, and for `docker-compose` the target of the bind mount that covers the project root. If `.mcp-php-tooling.json` is present, its environment settings take precedence over any arguments passed.
+All tools accept `environment`, `docker_service`, and `compose_file` as arguments; without a config file, `docker_service` is required when the `environment` argument is `docker` (the container name) or `docker-compose` (the compose service), and a call without it is refused. Commands then run in the default container working directory: `/var/www/html` for `docker` and `ddev`, `/vagrant` for `vagrant`, and for `docker-compose` the target of the bind mount that covers the project root. If `.mcp-php-tooling.json` is present, its environment settings take precedence over any arguments passed. A call that passes any argument other than these and the ones its row below names is refused with `Unknown parameter(s): <name>. Allowed parameters: <list>.`
 
 | Tool                        | Key Arguments                                                                      | Description                                                                 |
 |-----------------------------|------------------------------------------------------------------------------------|-----------------------------------------------------------------------------|
@@ -59,8 +59,10 @@ All tools accept `environment`, `docker_service`, and `compose_file` as argument
 | `testdb_prepare`            | `environment`, `docker_service`, `compose_file`                                    | Prepare test database                                                       |
 | `frontend_build_admin`      | `environment`, `docker_service`, `compose_file`                                    | Full Administration build chain                                             |
 | `frontend_build_storefront` | `environment`, `docker_service`, `compose_file`                                    | Full Storefront build chain                                                 |
-| `plugin_create`             | `plugin_name` (required), `plugin_namespace` (required), environment args          | Scaffold and activate a new plugin                                          |
-| `plugin_setup`              | `plugin_name` (required), environment args                                         | Register and activate an existing plugin                                    |
+| `plugin_create`             | `plugin_name` (required, PascalCase), `plugin_namespace` (required), environment args | Scaffold and activate a new plugin                                       |
+| `plugin_setup`              | `plugin_name` (required, PascalCase), environment args                             | Register and activate an existing plugin                                    |
+
+A PascalCase `plugin_name` is an uppercase letter followed by one or more letters or digits, such as `SwagExample`; any other string is refused with `Invalid value(s): plugin_name="<value>" does not match pattern ^[A-Z][a-zA-Z0-9]+(?![\s\S]).`
 
 ## 🎛️ Configuration
 
