@@ -203,7 +203,8 @@ _project_with_config() {
     _codex_serve php "$(_bind 1 "${PROJECT}")" "$(_call 2 phpstan_analyze)"
 
     run cat "${CALLS_LOG}"
-    assert_output "ddev|${PROJECT}|composer phpstan -- --error-format=json"
+    assert_output --partial "ddev|${PROJECT}|exec --raw -d /var/www/html -- bash -c"
+    assert_output --partial "EXIT; composer phpstan -- --error-format=json"
 }
 
 # The compose resolver lives in a module a bound server loads at startup; a

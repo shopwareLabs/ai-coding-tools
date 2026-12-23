@@ -14,7 +14,7 @@
 # EXIT trap is unchanged.
 
 set -euo pipefail
-shopt -s inherit_errexit 2>/dev/null || true  # Bash 4.4+
+shopt -s inherit_errexit
 
 # Called directly, not in a subshell. The handler installs EXIT/INT/TERM/HUP/PIPE
 # traps that replace the one set above, and since bash-mcp-sdk v5.1.0 its

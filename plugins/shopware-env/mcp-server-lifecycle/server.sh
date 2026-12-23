@@ -56,6 +56,8 @@ fi
 export LIFECYCLE_HAS_CONFIG
 
 source "${SHARED_DIR}/environment.sh"
+# Cancel hooks must exist in this dispatch shell; register one per declared tool.
+mcp_register_cancel_hooks "${MCP_TOOLS_LIST_FILE}"
 source "${SCRIPT_DIR}/lib/resolve_env.sh"
 source "${SCRIPT_DIR}/lib/dependencies.sh"
 source "${SCRIPT_DIR}/lib/database.sh"

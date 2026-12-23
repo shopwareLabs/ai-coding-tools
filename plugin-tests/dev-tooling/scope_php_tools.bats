@@ -24,6 +24,10 @@ setup() {
 JSON
     log() { :; }
     CALLS_FILE="${BATS_TEST_TMPDIR}/calls.log"
+    # The per-call directory the SDK gives every tool call; console_run's
+    # output_file route keeps the command's stderr there.
+    export MCP_CALL_TMPDIR="${BATS_TEST_TMPDIR}/call-tmp"
+    mkdir -p "${MCP_CALL_TMPDIR}"
     source "${PLUGIN_DIR}/shared/environment.sh"
     source "${PLUGIN_DIR}/shared/scope.sh"
     # Set AFTER sourcing environment.sh: its module-level initializers ("")

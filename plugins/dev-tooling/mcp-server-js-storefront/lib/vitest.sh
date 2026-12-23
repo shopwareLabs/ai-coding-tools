@@ -28,7 +28,7 @@ _vitest_rebase_component_path() {
 tool_vitest_run() {
     local args="$1"
 
-    worktree_enter "${args}" || return 1
+    worktree_root_banner
 
     # The component suite is core-only, so default_scope is ignored and a plugin scope refused.
     local scope_arg
@@ -115,7 +115,7 @@ tool_vitest_run() {
     fi
 
     local f
-    for f in "${filters[@]+"${filters[@]}"}"; do
+    for f in "${filters[@]}"; do
         cmd="${cmd} $(shell_quote_arg "${f}")"
     done
 

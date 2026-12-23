@@ -100,7 +100,7 @@ _eslint_dispatch_admin() {
 tool_eslint_check() {
     local args="$1"
 
-    worktree_enter "${args}" || return 1
+    worktree_root_banner
 
     local scope_arg
     scope_arg=$(echo "${args}" | jq -r '.scope // empty' 2>/dev/null || echo "")
@@ -136,7 +136,7 @@ tool_eslint_check() {
 tool_eslint_fix() {
     local args="$1"
 
-    worktree_enter "${args}" || return 1
+    worktree_root_banner
 
     local scope_arg
     scope_arg=$(echo "${args}" | jq -r '.scope // empty' 2>/dev/null || echo "")

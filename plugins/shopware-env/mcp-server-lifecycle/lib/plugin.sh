@@ -2,7 +2,7 @@
 # plugin_create and plugin_setup tool implementations
 
 set -euo pipefail
-shopt -s inherit_errexit 2>/dev/null || true
+shopt -s inherit_errexit
 
 # Run console commands in order, stopping at the first one that fails so a
 # later step never runs against the state a failed step left behind.
@@ -30,10 +30,10 @@ _run_plugin_steps() {
 # Scaffold a plugin skeleton, refresh the plugin list, then install and
 # activate the result.
 # Globals:
-#   Reads the environment resolve_lifecycle_env resolves.
+#   Reads the environment mcp_before_tool_call resolves.
 # Arguments:
 #   $1 - tool arguments as JSON: plugin_name, plugin_namespace, and the
-#        environment arguments resolve_lifecycle_env reads
+#        environment mcp_before_tool_call resolves
 # Outputs:
 #   Each step's output on stdout, or the message naming why the call was
 #   refused or which step failed
@@ -41,10 +41,6 @@ _run_plugin_steps() {
 #   0 when all three steps succeeded, 1 on a refused argument or a failed step
 tool_plugin_create() {
     local args="$1"
-
-    if ! resolve_lifecycle_env "${args}"; then
-        return 1
-    fi
 
     local plugin_name plugin_namespace
     plugin_name=$(echo "${args}" | jq -r '.plugin_name // empty' 2>/dev/null)
@@ -80,10 +76,10 @@ tool_plugin_create() {
 
 # Register an existing plugin from custom/plugins/ and activate it.
 # Globals:
-#   Reads the environment resolve_lifecycle_env resolves.
+#   Reads the environment mcp_before_tool_call resolves.
 # Arguments:
-#   $1 - tool arguments as JSON: plugin_name, and the environment arguments
-#        resolve_lifecycle_env reads
+#   $1 - tool arguments as JSON: plugin_name, and the environment
+#        mcp_before_tool_call resolves
 # Outputs:
 #   Each step's output on stdout, or the message naming why the call was
 #   refused or which step failed
@@ -91,10 +87,6 @@ tool_plugin_create() {
 #   0 when both steps succeeded, 1 on a refused argument or a failed step
 tool_plugin_setup() {
     local args="$1"
-
-    if ! resolve_lifecycle_env "${args}"; then
-        return 1
-    fi
 
     local plugin_name
     plugin_name=$(echo "${args}" | jq -r '.plugin_name // empty' 2>/dev/null)

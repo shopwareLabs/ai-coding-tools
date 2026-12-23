@@ -27,7 +27,7 @@
 #   PROJECT_ROOT, LINT_CONFIG_FILE - exported empty when unbound
 
 set -euo pipefail
-shopt -s inherit_errexit 2>/dev/null || true  # Bash 4.4+
+shopt -s inherit_errexit
 
 LAUNCH_PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 LAUNCH_SERVER_NAME=""

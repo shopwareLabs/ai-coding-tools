@@ -8,16 +8,14 @@
 # therefore not take appended arguments, so neither tool offers path scoping.
 
 # Run ludtwig from the project root, unscoped.
-# Both tools declare no parameter beyond "project_root" and reach their scope
-# through this helper, so this is the single place their "project_root" can be
-# resolved. Its stdout is the tool's stdout, which is what lets the banner be
-# printed here.
-# Args: $1 = composer script name, $2 = the tool call's arguments JSON
+# Both tools declare no parameter beyond "project_root", which the before-tool
+# hook resolves. Its stdout is the tool's stdout, which is what lets the banner
+# be printed here for both.
+# Args: $1 = composer script name
 _ludtwig_run() {
     local composer_script="$1"
-    local args="${2:-}"
 
-    worktree_enter "${args}" || return 1
+    worktree_root_banner
 
     # Pinned to the reserved scope rather than resolved from the call: a
     # default_scope in the configuration would otherwise move the run into a
@@ -42,11 +40,11 @@ _ludtwig_run() {
 # ludtwig check (dry-run)
 # Args: $1 = JSON arguments, carrying project_root only
 tool_ludtwig_check() {
-    _ludtwig_run "ludtwig:storefront" "${1:-}"
+    _ludtwig_run "ludtwig:storefront"
 }
 
 # ludtwig fix (auto-fix violations)
 # Args: $1 = JSON arguments, carrying project_root only
 tool_ludtwig_fix() {
-    _ludtwig_run "ludtwig:storefront:fix" "${1:-}"
+    _ludtwig_run "ludtwig:storefront:fix"
 }

@@ -8,7 +8,7 @@
 tool_tsc_check() {
     local args="${1:-}"
 
-    worktree_enter "${args}" || return 1
+    worktree_root_banner
 
     local scope_arg
     scope_arg=$(echo "${args}" | jq -r '.scope // empty' 2>/dev/null || echo "")

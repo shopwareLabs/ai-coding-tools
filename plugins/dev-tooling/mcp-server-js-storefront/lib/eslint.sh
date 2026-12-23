@@ -23,11 +23,9 @@
 # and with an explicit --config the base path is the working directory. It
 # still has to start through npm in the package directory: ../.. holds no
 # package.json, so `npm exec` started there would resolve its binary from
-# another directory, and wrap_npm_command's ddev branch prefixes the command
-# with `ddev exec -d "<workdir>"`, so the host shell splits a bare compound
-# command at its first `&&` and only the cd would reach the container.
-# `npm exec -c` runs its string through a shell in the package directory with
-# the package's node_modules/.bin first on PATH, and the string does the cd.
+# another directory. `npm exec -c` runs its string through a shell in the
+# package directory with the package's node_modules/.bin first on PATH, and the
+# string does the cd.
 
 STOREFRONT_ESLINT_BINARY="eslint"
 # Flags both "lint:js" ESLint calls pass besides their targets.
@@ -208,7 +206,7 @@ _eslint_dispatch() {
 tool_eslint_check() {
     local args="$1"
 
-    worktree_enter "${args}" || return 1
+    worktree_root_banner
 
     local scope_arg
     scope_arg=$(echo "${args}" | jq -r '.scope // empty' 2>/dev/null || echo "")
@@ -244,7 +242,7 @@ tool_eslint_check() {
 tool_eslint_fix() {
     local args="$1"
 
-    worktree_enter "${args}" || return 1
+    worktree_root_banner
 
     local scope_arg
     scope_arg=$(echo "${args}" | jq -r '.scope // empty' 2>/dev/null || echo "")

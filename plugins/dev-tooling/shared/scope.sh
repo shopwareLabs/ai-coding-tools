@@ -44,7 +44,7 @@
 #                                 an array, or an element is not a non-empty string
 
 set -euo pipefail
-shopt -s inherit_errexit 2>/dev/null || true
+shopt -s inherit_errexit
 
 SCOPE_NAME=""
 SCOPE_CWD=""

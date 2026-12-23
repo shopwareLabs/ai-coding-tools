@@ -5,7 +5,7 @@
 # because the intent (check/fix style) is backend-agnostic.
 
 set -euo pipefail
-shopt -s inherit_errexit 2>/dev/null || true
+shopt -s inherit_errexit
 
 # _refuse_linebreak_args <json args>
 # A line break inside a string value bypasses the downstream shell-hostile-char
@@ -46,7 +46,7 @@ _style_config_default() {
 tool_ecs_check() {
     local args="$1"
 
-    worktree_enter "${args}" || return 1
+    worktree_root_banner
 
     _refuse_linebreak_args "${args}" || return 1
 
@@ -131,7 +131,7 @@ tool_ecs_check() {
 tool_ecs_fix() {
     local args="$1"
 
-    worktree_enter "${args}" || return 1
+    worktree_root_banner
 
     _refuse_linebreak_args "${args}" || return 1
 

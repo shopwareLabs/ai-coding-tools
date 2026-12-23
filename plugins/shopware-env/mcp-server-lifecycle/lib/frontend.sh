@@ -2,7 +2,7 @@
 # frontend_build_admin and frontend_build_storefront tool implementations
 
 set -euo pipefail
-shopt -s inherit_errexit 2>/dev/null || true
+shopt -s inherit_errexit
 
 # Run a console command as part of a build chain. Aborts on failure.
 # Arguments:
@@ -28,22 +28,15 @@ _run_console_step() {
 
 # Run the full Administration build chain.
 # Globals:
-#   Reads the environment resolve_lifecycle_env resolves.
+#   Reads the environment mcp_before_tool_call resolves.
 # Arguments:
-#   $1 - tool arguments as JSON: the environment arguments
-#        resolve_lifecycle_env reads
+#   $1 - tool arguments as JSON; only the environment arguments
+#        mcp_before_tool_call reads
 # Outputs:
 #   Each step's output on stdout, or the message naming the failed step
 # Returns:
-#   0 when every step succeeded, 1 on a failed step or an unresolvable
-#   environment
+#   0 when every step succeeded, 1 on a failed step
 tool_frontend_build_admin() {
-    local args="$1"
-
-    if ! resolve_lifecycle_env "${args}"; then
-        return 1
-    fi
-
     _run_console_step "bundle:dump" "bin/console bundle:dump" || return 1
     _run_console_step "feature:dump" "bin/console feature:dump" || return 1
     _run_console_step "framework:schema:dump" "bin/console framework:schema:dump" || return 1
@@ -53,22 +46,15 @@ tool_frontend_build_admin() {
 
 # Run the full Storefront build chain.
 # Globals:
-#   Reads the environment resolve_lifecycle_env resolves.
+#   Reads the environment mcp_before_tool_call resolves.
 # Arguments:
-#   $1 - tool arguments as JSON: the environment arguments
-#        resolve_lifecycle_env reads
+#   $1 - tool arguments as JSON; only the environment arguments
+#        mcp_before_tool_call reads
 # Outputs:
 #   Each step's output on stdout, or the message naming the failed step
 # Returns:
-#   0 when every step succeeded, 1 on a failed step or an unresolvable
-#   environment
+#   0 when every step succeeded, 1 on a failed step
 tool_frontend_build_storefront() {
-    local args="$1"
-
-    if ! resolve_lifecycle_env "${args}"; then
-        return 1
-    fi
-
     _run_console_step "bundle:dump" "bin/console bundle:dump" || return 1
     _run_console_step "feature:dump" "bin/console feature:dump" || return 1
     _run_console_step "build:js:storefront" "composer build:js:storefront" || return 1

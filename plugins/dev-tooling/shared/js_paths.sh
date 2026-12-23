@@ -82,7 +82,7 @@ js_refuse_second_config() {
     local -a words=()
     read -r -a words <<< "${body}"
     local word in_command=0
-    for word in "${words[@]+"${words[@]}"}"; do
+    for word in "${words[@]}"; do
         if [[ "${in_command}" -eq 0 ]]; then
             if [[ "${word}" == "${binary}" || "${word}" == */"${binary}" ]]; then
                 in_command=1
@@ -213,12 +213,10 @@ js_directory_pattern() {
     printf '%s\n' "${path}/$2"
 }
 
-# Refuse glob patterns and directories under ddev: the command
-# reaches `ddev exec`, which re-parses it in the container's bash without
-# quoting a value that holds no space, tab or "#", so that bash
-# would expand the pattern itself, without globstar, before the linter sees it.
-# A value holding one of those characters is quoted again and reaches the
-# linter intact. A double quote never reaches here: parse_paths_json already
+# Refuse glob patterns and directories under ddev unless the path holds a
+# space, tab or "#". The ddev wrapper runs the command through the container's
+# bash, and this stricter refusal keeps a pattern from reaching the linter for
+# expansion there. A double quote never reaches here: parse_paths_json already
 # refuses it under ddev.
 # Args: $1 = tool name, $2 = linter name for the refusal,
 #       $3.. = the caller's glob patterns and directories
@@ -306,13 +304,13 @@ js_path_scoped_targets() {
         fi
     done
     js_assert_no_pattern_under_ddev "${tool_name}" "${linter}" \
-        "${patterns[@]+"${patterns[@]}"}" "${directories[@]+"${directories[@]}"}" || return 1
+        "${patterns[@]}" "${directories[@]}" || return 1
 
     local -a quoted=()
     local target directory
     for p in "${supplied[@]}"; do
         target="${p}"
-        for directory in "${directories[@]+"${directories[@]}"}"; do
+        for directory in "${directories[@]}"; do
             if [[ "${directory}" == "${p}" ]]; then
                 target=$(js_directory_pattern "${p}" "${directory_glob}")
                 break

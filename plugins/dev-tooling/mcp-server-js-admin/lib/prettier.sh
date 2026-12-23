@@ -98,7 +98,7 @@ _prettier_dispatch_admin() {
 tool_prettier_check() {
     local args="${1:-}"
 
-    worktree_enter "${args}" || return 1
+    worktree_root_banner
 
     local scope_arg
     scope_arg=$(echo "${args}" | jq -r '.scope // empty' 2>/dev/null || echo "")
@@ -117,7 +117,7 @@ tool_prettier_check() {
 tool_prettier_fix() {
     local args="${1:-}"
 
-    worktree_enter "${args}" || return 1
+    worktree_root_banner
 
     local scope_arg
     scope_arg=$(echo "${args}" | jq -r '.scope // empty' 2>/dev/null || echo "")

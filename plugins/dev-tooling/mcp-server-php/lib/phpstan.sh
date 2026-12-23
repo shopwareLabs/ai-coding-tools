@@ -2,7 +2,7 @@
 # PHPStan tool implementation for MCP server
 
 set -euo pipefail
-shopt -s inherit_errexit 2>/dev/null || true
+shopt -s inherit_errexit
 
 # tool_phpstan_analyze - MCP tool function
 # Args: $1 = JSON arguments
@@ -10,7 +10,7 @@ shopt -s inherit_errexit 2>/dev/null || true
 tool_phpstan_analyze() {
     local args="$1"
 
-    worktree_enter "${args}" || return 1
+    worktree_root_banner
 
     if echo "${args}" | jq -e 'any((.. | strings), (.. | objects | keys[]); contains("\n") or contains("\r"))' >/dev/null 2>&1; then
         printf '%s\n' "Refusing to run: arguments contain a line break, which cannot be embedded in a single command."

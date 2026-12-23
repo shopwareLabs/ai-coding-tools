@@ -369,10 +369,9 @@ _render_rules() {
         output="${output}"$'\n'
 
         # Body content (frontmatter stripped). Guarded explicitly: this
-        # function's call sites include the `||` branch of
-        # handle_tools_call's `output=$("$func_name" "$arguments" 2>&1) ||
-        # exit_code=$?`, which disables errexit for the tool function's
-        # entire body, so an unguarded failure here would render silently.
+        # function's call sites include tool functions, which the SDK runs
+        # with errexit disabled in the subshell it runs each call in, so an
+        # unguarded failure here would render silently.
         body=$(_strip_frontmatter "${file}") || return 1
         output="${output}${body}"
 

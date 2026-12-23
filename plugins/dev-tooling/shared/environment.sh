@@ -6,7 +6,7 @@
 # LINT_CONFIG_FILE must be set by server.sh before sourcing this file
 
 set -euo pipefail
-shopt -s inherit_errexit 2>/dev/null || true  # Bash 4.4+
+shopt -s inherit_errexit
 
 LINT_ENV=""
 LINT_WORKDIR=""
@@ -124,8 +124,8 @@ _config_label() {
 }
 
 # The container name the docker environment runs commands in.
-# A refusal goes to stderr rather than stdout: this is reached from
-# detect_environment at startup, where stdout is the JSON-RPC stream.
+# A refusal goes to stderr rather than stdout: the caller captures stdout as the
+# container name.
 # Args: $1 = config file
 # Stdout: the container name on success
 # Returns: 0 on success, 1 when the field is missing or empty
@@ -162,9 +162,9 @@ _get_docker_container() {
 #   $3 = the environment name from that file
 # Stdout: nothing on success
 # Stderr: the sentence naming the failure otherwise, matching
-#         _get_docker_container's refusal below — reachable from
-#         detect_environment, where stdout is the JSON-RPC stream and a
-#         sentence printed there would corrupt the protocol frame
+#         _get_docker_container's refusal below; detect_environment leaves it
+#         on the server's stderr, and the worktree derivation folds it into
+#         the refusal it returns
 # Returns: 0 on success, 1 when the config file or the environment is unusable
 _set_workdir_from_config() {
     local project_root="$1"
@@ -565,6 +565,248 @@ get_workdir() {
     printf '%s\n' "${workdir}"
 }
 
+# --- Cancellation support ---
+#
+# The SDK stops a cancelled tool call by signalling the call's host process
+# group. A container or VM command's host client (docker exec, ddev exec,
+# vagrant ssh) dies with that group while the remote command keeps running, so
+# inside a tool call every wrapped remote command records where its remote
+# process is and how to stop it, and the tool's tool_<name>_cancel hook calls
+# _env_cancel_tool_call to signal it before the host group is torn down.
+
+# The token naming one call's remote PID file. The SDK's call directory is
+# <call-root>/tmp, so the call root's basename is unique per call. Outside a
+# tool call MCP_CALL_TMPDIR is unset and a fixed token is used because no cancel
+# hook can run there.
+# Globs: reads MCP_CALL_TMPDIR
+# Stdout: the token
+_env_cancel_token() {
+    local tmpdir="${MCP_CALL_TMPDIR:-}"
+    if [[ -z "${tmpdir}" ]]; then
+        printf '%s\n' "manual"
+        return 0
+    fi
+
+    local base
+    base=$(basename -- "$(dirname -- "${tmpdir%/}")")
+    base="${base//[^A-Za-z0-9._-]/_}"
+    if [[ -z "${base}" || "${base}" == "." || "${base}" == ".." ]]; then
+        base="call"
+    fi
+
+    printf '%s\n' "${base}"
+}
+
+# Write the call's cancel record: the environment, its target container (empty
+# for environments that name none), the call's host working directory, and the
+# remote PID file path. Fields are NUL-separated so no value can split another;
+# the reader in _env_cancel_tool_call reads them with mapfile -d ''.
+# Replaces the previous record atomically so the latest command is the one a
+# cancel stops.
+# Args: $1 = environment, $2 = container or empty, $3 = host cwd, $4 = pidfile
+# Globals: reads MCP_CALL_TMPDIR through call_temp_file
+# Stdout: the refusal sentence when the record cannot be written
+# Returns: 0 on success (and when MCP_CALL_TMPDIR is unset, outside a call), 1
+#          when the record cannot be written
+_env_cancel_record() {
+    local environment="$1"
+    local target="${2:-}"
+    local cwd="${3:-}"
+    local pidfile="$4"
+
+    [[ -n "${MCP_CALL_TMPDIR:-}" ]] || return 0
+
+    local record_tmp
+    if ! record_tmp=$(call_temp_file cancel-target); then
+        printf '%s\n' "${record_tmp}"
+        return 1
+    fi
+
+    if ! printf '%s\0' "${environment}" "${target}" "${cwd}" "${pidfile}" > "${record_tmp}"; then
+        rm -f -- "${record_tmp}" 2>/dev/null || true
+        printf '%s\n' "Refusing to run: the cancel record could not be written to ${record_tmp}."
+        return 1
+    fi
+
+    if ! mv -f -- "${record_tmp}" "${MCP_CALL_TMPDIR}/cancel-target" 2>/dev/null; then
+        rm -f -- "${record_tmp}" 2>/dev/null || true
+        printf '%s\n' "Refusing to run: the cancel record could not be replaced at ${MCP_CALL_TMPDIR}/cancel-target."
+        return 1
+    fi
+
+    return 0
+}
+
+# Build the wrapped command for a container or VM environment and record its
+# cancel target in MCP_CALL_TMPDIR when the call has one (outside a tool call no
+# cancel hook can run). The remote shell writes its PID to a per-call file
+# before starting the command, traps EXIT to remove that file on normal
+# completion, and the cancel hook signals the process group led by that PID.
+# The injected script adds no quoting wrapper: the pidfile contains only
+# [A-Za-z0-9._-] and the trap body is double-quoted inside the wrapper's
+# existing single-quoted remote string.
+# Args:
+#   $1 = environment (docker, docker-compose, vagrant or ddev)
+#   $2 = container name, empty for vagrant and ddev
+#   $3 = host working directory
+#   $4 = in-container or in-guest working directory
+#   $5 = command
+# Globals: reads PWD, MCP_CALL_TMPDIR
+# Stdout: the wrapped command, or the refusal sentence on failure
+# Returns: 0 when the command was built and recorded, 1 on a refusal
+_env_cancel_remote_command() {
+    local environment="$1"
+    local target="$2"
+    local cwd="$3"
+    local workdir="$4"
+    local cmd="$5"
+
+    local token pidfile
+    token=$(_env_cancel_token)
+    pidfile="/tmp/mcp-cancel-${token}.pid"
+
+    _env_cancel_record "${environment}" "${target}" "${cwd}" "${pidfile}" || return 1
+
+    case "${environment}" in
+        docker|docker-compose)
+            printf '%s\n' "docker exec -i $(shell_quote_arg "${target}") bash -c 'echo \$\$ > ${pidfile}; trap \"rm -f ${pidfile}\" EXIT; cd ${workdir} && ${cmd}'"
+            ;;
+        vagrant)
+            printf '%s\n' "vagrant ssh -c 'echo \$\$ > ${pidfile}; trap \"rm -f ${pidfile}\" EXIT; cd ${workdir} && ${cmd}'"
+            ;;
+        ddev)
+            printf '%s\n' "ddev exec --raw -d \"${workdir}\" -- bash -c 'echo \$\$ > ${pidfile}; trap \"rm -f ${pidfile}\" EXIT; ${cmd}'"
+            ;;
+    esac
+}
+
+# The remote shell script that stops the process recorded in the call's PID
+# file: TERM the process group led by that PID, wait out a bounded grace, then
+# KILL it, with a direct-PID fallback for a shell that is not its group leader.
+# The wait for the PID file covers a cancel that arrives between the record
+# being written and the remote shell reaching its first statement. The script's
+# own waits total at most 1.4 s, leaving room inside the cancel hook's 2 s
+# grace.
+# Args: $1 = remote PID file path
+# Stdout: the script
+_env_cancel_kill_script() {
+    local pidfile="$1"
+    local script
+
+    script=$(cat <<'SCRIPT'
+pidfile="@PIDFILE@"
+i=0
+while [ ! -s "$pidfile" ] && [ "$i" -lt 5 ]; do
+    sleep 0.1
+    i=$((i + 1))
+done
+pid=$(cat "$pidfile" 2>/dev/null)
+case "$pid" in
+    ""|*[!0-9]*) exit 0 ;;
+esac
+kill -TERM -- "-$pid" 2>/dev/null
+i=0
+while kill -0 -- "-$pid" 2>/dev/null && [ "$i" -lt 8 ]; do
+    sleep 0.1
+    i=$((i + 1))
+done
+kill -KILL -- "-$pid" 2>/dev/null
+kill -TERM -- "$pid" 2>/dev/null
+sleep 0.1
+kill -KILL -- "$pid" 2>/dev/null
+rm -f -- "$pidfile"
+SCRIPT
+)
+
+    printf '%s\n' "${script//@PIDFILE@/${pidfile}}"
+}
+
+# Stop the remote command recorded for the current tool call. Runs as the
+# tool_<name>_cancel hook: the SDK exports the call's MCP_CALL_TMPDIR, and the
+# wrapper's record names the environment, target container, host working
+# directory (for ddev and vagrant project discovery) and remote PID file.
+# No record means no wrapped remote command was started for this call, so
+# there is nothing to stop. Without MCP_CALL_TMPDIR this returns at once.
+# Args: $1 = the call's arguments JSON (unused; the record is authoritative)
+# Globals: reads MCP_CALL_TMPDIR
+# Returns: 0 always; a failed kill is ignored because the SDK still stops the
+#          host client and the call's own process group
+_env_cancel_tool_call() {
+    [[ -n "${MCP_CALL_TMPDIR:-}" ]] || return 0
+    local record="${MCP_CALL_TMPDIR}/cancel-target"
+    [[ -f "${record}" && -r "${record}" ]] || return 0
+
+    local -a fields=()
+    mapfile -d '' -t fields 2>/dev/null < "${record}" || return 0
+    [[ ${#fields[@]} -eq 4 ]] || return 0
+
+    local environment="${fields[0]}"
+    local target="${fields[1]}"
+    local cwd="${fields[2]}"
+    local pidfile="${fields[3]}"
+
+    [[ "${pidfile}" =~ ^/tmp/mcp-cancel-[A-Za-z0-9._-]+\.pid$ ]] || return 0
+
+    local script
+    script=$(_env_cancel_kill_script "${pidfile}")
+
+    case "${environment}" in
+        docker|docker-compose)
+            [[ -n "${target}" ]] || return 0
+            docker exec "${target}" bash -c "${script}" >/dev/null 2>&1 || true
+            ;;
+        ddev)
+            [[ -n "${cwd}" ]] || return 0
+            ( cd -- "${cwd}" && ddev exec --raw -- bash -c "${script}" ) >/dev/null 2>&1 || true
+            ;;
+        vagrant)
+            [[ -n "${cwd}" ]] || return 0
+            ( cd -- "${cwd}" && vagrant ssh -c "${script}" ) >/dev/null 2>&1 || true
+            ;;
+    esac
+
+    return 0
+}
+
+# Define a tool_<name>_cancel hook for every tool declared in each given
+# tools.json file. The vendored SDK looks a cancel hook up with
+# `declare -F "tool_${tool_name}_cancel"` in the dispatch shell, so the hooks
+# must be defined in the shell that calls run_mcp_server, which is where each
+# server entry point calls this function. Registering every declared tool means
+# a tool that runs no container command still has a hook; it finds no record
+# and returns immediately.
+# Args: $1.. = tools.json paths
+# Returns: 0 when every hook was defined, 1 when a list cannot be read or
+#          declares a name that is not an identifier
+mcp_register_cancel_hooks() {
+    local tools_file
+    for tools_file in "$@"; do
+        if [[ ! -f "${tools_file}" ]]; then
+            log "ERROR" "Cannot register cancel hooks: tools list ${tools_file} does not exist"
+            return 1
+        fi
+
+        local names
+        if ! names=$(jq -r '.tools[].name' "${tools_file}" 2>&1); then
+            log "ERROR" "Cannot register cancel hooks: could not read tool names from ${tools_file}: ${names}"
+            return 1
+        fi
+
+        local tool_name
+        while IFS= read -r tool_name; do
+            if [[ -z "${tool_name}" ]]; then
+                continue
+            fi
+            if [[ ! "${tool_name}" =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ ]]; then
+                log "ERROR" "Cannot register cancel hooks: tool name \"${tool_name}\" in ${tools_file} is not an identifier"
+                return 1
+            fi
+            eval "tool_${tool_name}_cancel() { _env_cancel_tool_call \"\$1\"; }"
+        done <<< "${names}"
+    done
+    return 0
+}
+
 # Wrap command for execution in detected environment.
 # Honors SCOPE_CWD (relative to LINT_WORKDIR) when set; empty means unscoped.
 # Usage: wrap_command "composer phpstan"
@@ -594,35 +836,23 @@ wrap_command() {
             printf '%s\n' "${cmd}"
             ;;
         docker)
-            printf '%s\n' "docker exec -i $(shell_quote_arg "${DOCKER_CONTAINER}") bash -c 'cd ${workdir} && ${cmd}'"
+            _env_cancel_remote_command "docker" "${DOCKER_CONTAINER}" "${PWD:-}" "${workdir}" "${cmd}"
             ;;
         docker-compose)
             _compose_wrap_command "${cmd}"
             ;;
         vagrant)
-            echo "vagrant ssh -c 'cd ${workdir} && ${cmd}'"
+            _env_cancel_remote_command "vagrant" "" "${PWD:-}" "${workdir}" "${cmd}"
             ;;
         ddev)
-            if [[ -n "${scoped}" ]] || _env_targets_worktree \
-               || [[ "${LINT_WORKDIR}" != "/var/www/html" ]]; then
-                # A scoped call, a call targeting a worktree, and a ddev.workdir
-                # other than ddev's default /var/www/html all run in a directory
-                # ddev would not pick, so the resolved workdir has to be named;
-                # -d is how ddev's exec takes one. A launch-root call at the
-                # default keeps the argv below.
-                #
-                # The composer shortcut stays inside the default branch and
-                # deliberately does not cover these calls: `ddev composer`
-                # re-execs composer at ddev's own project root and takes no -d,
-                # so routing one through it would run the command in the wrong
-                # directory. Naming the workdir reaches the composer binary
-                # directly instead.
-                echo "ddev exec -d \"${workdir}\" ${cmd}"
-            elif [[ "${cmd}" == composer* ]]; then
-                echo "ddev ${cmd}"
-            else
-                echo "ddev exec ${cmd}"
-            fi
+            # Every ddev call uses --raw with an explicit bash -c script so the
+            # PID capture reaches the container and the original command is
+            # parsed once inside the container. -d names the resolved workdir
+            # for a scoped call, a worktree call and a configured ddev.workdir
+            # alike; `ddev composer` (the old default-directory shortcut) takes
+            # no -d and cannot carry the capture, so the composer binary is run
+            # directly in the same directory instead.
+            _env_cancel_remote_command "ddev" "" "${PWD:-}" "${workdir}" "${cmd}"
             ;;
         *)
             log "ERROR" "Unknown environment: ${LINT_ENV}"
@@ -637,7 +867,8 @@ wrap_command() {
 #
 # A no-op under docker, docker-compose, vagrant and ddev: the directory those
 # wrap into the command is inside the container or guest, the local process
-# cannot enter it, and their wrappers still carry their own cd.
+# cannot enter it, and their wrappers place it in the container or guest command
+# (a `cd`, or ddev's `-d`).
 #
 # The gate names those four rather than testing for "native", because a caller
 # that sets LINT_ENV without going through detect_environment — which refuses
@@ -699,25 +930,19 @@ _enter_command_workdir() {
 # then survives differs per wrap_command branch, and shell_quote_arg escapes for
 # exactly one:
 #   docker, docker-compose, vagrant: the workdir and command sit inside the
-#     single-quoted remote string, so the local eval passes them through
-#     literally and the remote shell is the parse the double quotes are written
-#     for. Only a single quote would terminate that string locally, which is
-#     what assert_no_shell_hostile_chars refuses for tool-supplied values.
+#     single-quoted remote script, so the local eval passes them through
+#     literally and the container or guest shell is the parse the double quotes
+#     are written for. Only a single quote would terminate that string locally,
+#     which is what assert_no_shell_hostile_chars refuses for tool-supplied
+#     values.
+#   ddev: the command sits inside the single-quoted `bash -c` script and the
+#     workdir is a double-quoted `-d` argument to `ddev exec`; the local eval
+#     passes both through, and the container shell is the parse the double
+#     quotes are written for. The ddev branch also keeps the stricter
+#     metacharacter refusal described at assert_no_shell_hostile_chars.
 #   native: no remote shell — the local eval is the only parse, and the working
 #     directory is not in the string at all, because _enter_command_workdir
 #     entered it before the eval ran.
-#   ddev: no quoting wrapper at all. `ddev [exec …] <cmd>` is emitted as bare
-#     argv, so the local eval already consumes shell_quote_arg's escaping.
-#     `ddev composer` re-execs that argv directly and is safe, but `ddev exec`
-#     rejoins its argv and runs it through `bash -c` inside the container unless
-#     `--raw` is passed explicitly, which wrap_command does not do — so a value
-#     on that path is parsed twice while shell_quote_arg escapes for one.
-#     Quoting cannot close it: ddev re-quotes only the arguments containing a
-#     space, a double quote or "#", so the layer count varies per value and no
-#     fixed escaping depth is right for all of them. assert_no_shell_hostile_chars
-#     therefore refuses the metacharacters of the second parse whenever LINT_ENV
-#     is ddev, which is what keeps this branch safe; wrap_npm_command's ddev
-#     branch has the same shape and the same guard covers it.
 # A workdir taken from the config file is trusted at the same level as the
 # config itself; the container branches are the only place a workdir still
 # reaches a command string at all.
@@ -756,11 +981,11 @@ exec_command() {
 # =============================================================================
 
 # Quote one value so that a single shell parse yields the original literal.
-# Single quotes are not usable here: the docker, docker-compose and vagrant
-# wrappers embed the whole command inside a single-quoted string, so a single
-# quote in generated output terminates that string. Double quotes survive every
-# wrapper; backslash, double quote, dollar and backtick are escaped so the one
-# parse cannot substitute or execute anything.
+# Single quotes are not usable here: the docker, docker-compose, vagrant and
+# ddev wrappers embed the whole command inside a single-quoted script, so a
+# single quote in generated output terminates that string. Double quotes survive
+# every wrapper; backslash, double quote, dollar and backtick are escaped so the
+# one parse cannot substitute or execute anything.
 # Args: $1 = value
 # Stdout: the quoted value
 shell_quote_arg() {
@@ -779,30 +1004,26 @@ shell_quote_arg() {
 # and by the worktree module's root charset check, so the two cannot drift into
 # different answers for the same value.
 #
-# A space is absent from the set, and the two callers treat it differently: ddev
-# double-quotes any argument containing one, so the quoting holds there, while a
-# worktree root reaching an unquoted container workdir is split by it — that
-# caller tests whitespace separately for exactly that reason.
+# A space is absent from the set: a tool value sits inside the wrapper's
+# single-quoted script, while a worktree root reaching an unquoted container
+# workdir is split by it — that caller tests whitespace separately for exactly
+# that reason.
 # Glob characters are absent deliberately: the container shell expands them,
 # which changes which files a tool sees but cannot execute anything the caller
 # wrote.
 SHELL_HOSTILE_METACHARS='$`\";&|<>(){}'
 
 # Reject values that cannot be embedded in a wrapped command at all.
-# A single quote would terminate the single-quoted string the docker,
-# docker-compose and vagrant wrappers embed the command in, and a line break
-# would break the compound-command shape the path probes build. Both are
+# A single quote would terminate the single-quoted script the docker,
+# docker-compose, vagrant and ddev wrappers embed the command in, and a line
+# break would break the compound-command shape the path probes build. Both are
 # legitimate to refuse in a file path or a pattern.
 #
-# Under ddev a third class has to go: every character the container's shell
-# would act on. wrap_command's ddev branch emits bare argv, so the local eval
-# consumes shell_quote_arg's escaping and `ddev exec` then runs the rejoined
-# argv through `bash -c` in the container — two parses for an escaping written
-# for one. No fixed escaping depth closes that, because ddev re-quotes only the
-# arguments containing a space, a double quote or "#", so the number of layers
-# an argument picks up depends on its own content: escaping twice delivers every
-# value with literal quotes baked into it, and escaping three times is a syntax
-# error. Refusing is the only shape that keeps the value intact.
+# Under ddev the guard also refuses every character the container shell would
+# act on. The ddev wrapper carries the command in a single-quoted `bash -c`
+# script inside the container, so a tool-supplied value reaches that shell as
+# program text; keeping the stricter class means no value can become live shell
+# syntax there, and it is what has always kept the ddev wrapper safe.
 # Globals: LINT_ENV, read to decide whether the metacharacter class applies.
 # Args: $1 = label naming what the values are, $2.. = values
 # Stdout: a message naming the offending value
@@ -832,7 +1053,7 @@ assert_no_shell_hostile_chars() {
         esac
 
         if [[ "${LINT_ENV:-}" == "ddev" && "${value}" == *["${ddev_metachars}"]* ]]; then
-            printf '%s\n' "Refusing to run: ${label} \"${value}\" contains a shell metacharacter, which the ddev environment parses a second time inside the container. Remove it, or use the docker, docker-compose, vagrant or native environment."
+            printf '%s\n' "Refusing to run: ${label} \"${value}\" contains a shell metacharacter, which the ddev environment refuses in tool-supplied values. Remove it, or use the docker, docker-compose, vagrant or native environment."
             return 1
         fi
     done
@@ -960,20 +1181,20 @@ wrap_npm_command() {
             printf '%s\n' "${cmd}"
             ;;
         docker)
-            printf '%s\n' "docker exec -i $(shell_quote_arg "${DOCKER_CONTAINER}") bash -c 'cd ${workdir} && ${cmd}'"
+            _env_cancel_remote_command "docker" "${DOCKER_CONTAINER}" "${PWD:-}" "${workdir}" "${cmd}"
             ;;
         docker-compose)
             _compose_wrap_npm_command "${cmd}"
             ;;
         vagrant)
-            echo "vagrant ssh -c 'cd ${workdir} && ${cmd}'"
+            _env_cancel_remote_command "vagrant" "" "${PWD:-}" "${workdir}" "${cmd}"
             ;;
         ddev)
             # The JS working directory is a container path, so it is named to
             # ddev (-d is how ddev's exec takes one) for a launch-root call and
             # a worktree call alike. A host-side `cd` into it would enter a
             # directory that does not exist on the host.
-            echo "ddev exec -d \"${workdir}\" ${cmd}"
+            _env_cancel_remote_command "ddev" "" "${PWD:-}" "${workdir}" "${cmd}"
             ;;
         *)
             log "ERROR" "Unknown environment: ${LINT_ENV}"
@@ -1026,13 +1247,42 @@ exec_npm_command() {
     return "${exit_code}"
 }
 
+# Create a file in the per-call directory the MCP SDK exports as
+# MCP_CALL_TMPDIR. The SDK removes that directory when the call ends — returned,
+# failed, cancelled, or killed — so no caller removes the file itself. Outside a
+# tool call the variable is unset and the caller is refused rather than handed a
+# file that would outlive it.
+# Args: $1 = file name prefix
+# Globals: reads MCP_CALL_TMPDIR
+# Stdout: the file's path, or the sentence naming the failure
+# Returns: 0 on success, 1 when MCP_CALL_TMPDIR is unset or the file cannot be
+#          created
+call_temp_file() {
+    local prefix="$1"
+
+    if [[ -z "${MCP_CALL_TMPDIR:-}" ]]; then
+        printf '%s\n' "Refusing to run: MCP_CALL_TMPDIR is not set, so there is no per-call directory for the ${prefix} file. The MCP server sets it only while it runs a tool call."
+        return 1
+    fi
+
+    local path
+    if ! path=$(mktemp "${MCP_CALL_TMPDIR}/${prefix}.XXXXXX" 2>&1); then
+        printf '%s\n' "Refusing to run: the ${prefix} file could not be created in ${MCP_CALL_TMPDIR}: ${path}"
+        return 1
+    fi
+
+    printf '%s\n' "${path}"
+}
+
 # Read one npm script body from the active JS working directory.
 # `npm pkg get` prints `{}` for an undefined key and still exits 0, so its exit
 # code is not a usable signal — the output is.
 # Args: $1 = npm script name
+# Globals: reads MCP_CALL_TMPDIR through call_temp_file
 # Stdout: the script body, and nothing else
 # Returns: 0 = body printed, 1 = script not defined, 2 = probe unusable — the
-#          name is missing, the name cannot be embedded, or the probe failed
+#          name is missing, the name cannot be embedded, the stderr file cannot
+#          be created, or the probe failed
 npm_script_body() {
     local script_name="${1:-}"
 
@@ -1049,13 +1299,15 @@ npm_script_body() {
 
     # stderr is kept apart: an npm or container-client warning would fail the shape check.
     local stderr_file
-    stderr_file=$(mktemp) || return 2
+    if ! stderr_file=$(call_temp_file npm-pkg-get-stderr); then
+        log "ERROR" "npm_script_body: ${stderr_file}"
+        return 2
+    fi
 
     local raw stderr_text
     local exit_code=0
     raw=$(exec_npm_command "npm pkg get $(shell_quote_arg "scripts.${script_name}")" "${stderr_file}") || exit_code=$?
     stderr_text=$(<"${stderr_file}")
-    rm -f -- "${stderr_file}"
 
     if [[ "${exit_code}" -ne 0 ]]; then
         log "ERROR" "npm_script_body: probe for \"${script_name}\" failed: ${raw}${raw:+${stderr_text:+ }}${stderr_text}"
@@ -1188,13 +1440,10 @@ npm_script_append_gate() {
 # inside would make the number of parses differ per environment, and no fixed
 # escaping depth is correct for all of them — a caller value would then reach a
 # second parse and execute.
-# ddev is the exception and is not covered by that sentence. Its branch emits
-# bare argv with no quoting wrapper, so the local shell splits this compound at
-# its first `&&`: only the leading `cd` reaches the container and the file tests
-# run on the host. Values are still parsed once each, because
-# assert_no_shell_hostile_chars refuses the second parse's metacharacters under
-# ddev — but the answer describes the host tree. It usually agrees because ddev
-# bind-mounts the project, which is why it goes unnoticed.
+# ddev uses the same single-quoted bash -c wrapper as the other container
+# environments, so the compound command reaches the container shell intact;
+# assert_no_shell_hostile_chars still refuses the metacharacters of a tool value
+# under ddev.
 # Args: $1 = base directory
 #       $2 = space-separated extensions without dots ("" = existence only)
 #       $3.. = paths, relative to the base directory
@@ -1210,7 +1459,7 @@ _paths_probe_command() {
     local case_patterns=""
     local find_expr=""
     local ext
-    for ext in "${ext_list[@]+"${ext_list[@]}"}"; do
+    for ext in "${ext_list[@]}"; do
         if [[ -n "${case_patterns}" ]]; then
             case_patterns="${case_patterns}|"
             find_expr="${find_expr} -o"

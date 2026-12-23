@@ -18,7 +18,7 @@ setup_deps_env() {
 #       $3=expected output substring
 assert_install_deps_emits() {
     setup_deps_env
-    run tool_install_dependencies "$2"
+    run dispatch_tool_call tool_install_dependencies "$2"
     assert_success
     assert_output --partial "$3"
 }
@@ -67,7 +67,7 @@ bats_test_function --description "install_dependencies: storefront-only with upd
 
 @test "install_dependencies: all flags false produces no output" {
     setup_deps_env
-    run tool_install_dependencies '{"composer": false, "administration": false, "storefront": false}'
+    run dispatch_tool_call tool_install_dependencies '{"composer": false, "administration": false, "storefront": false}'
     assert_success
     assert_output ""
 }
@@ -81,7 +81,7 @@ bats_test_function --description "install_dependencies: storefront-only with upd
         fi
         return 0
     }
-    run tool_install_dependencies '{"composer": true, "administration": true, "storefront": true}'
+    run dispatch_tool_call tool_install_dependencies '{"composer": true, "administration": true, "storefront": true}'
     assert_failure
     assert_output --partial "install_dependencies failed at step 'composer install --no-interaction' (exit 1)"
     refute_output --partial "composer init:js"
@@ -89,7 +89,7 @@ bats_test_function --description "install_dependencies: storefront-only with upd
 
 @test "install_dependencies: admin+storefront with update=true skips init:js and runs individual installs" {
     setup_deps_env
-    run tool_install_dependencies '{"composer": false, "administration": true, "storefront": true, "update": true}'
+    run dispatch_tool_call tool_install_dependencies '{"composer": false, "administration": true, "storefront": true, "update": true}'
     assert_success
     refute_output --partial "composer init:js"
     assert_output --partial "composer npm:admin -- install"
@@ -107,14 +107,14 @@ setup_db_env() {
 
 @test "database_install: runs system:install with correct flags" {
     setup_db_env
-    run tool_database_install '{}'
+    run dispatch_tool_call tool_database_install '{}'
     assert_success
     assert_output --partial "bin/console system:install --drop-database --basic-setup --force --no-assign-theme"
 }
 
 @test "database_reset: runs same command as database_install" {
     setup_db_env
-    run tool_database_reset '{}'
+    run dispatch_tool_call tool_database_reset '{}'
     assert_success
     assert_output --partial "bin/console system:install --drop-database --basic-setup --force --no-assign-theme"
 }
@@ -129,7 +129,7 @@ setup_testdb_env() {
 
 @test "testdb_prepare: runs phpunit with FORCE_INSTALL and correct flags" {
     setup_testdb_env
-    run tool_testdb_prepare '{}'
+    run dispatch_tool_call tool_testdb_prepare '{}'
     assert_success
     assert_output --partial "vendor/bin/phpunit --group=none --testsuite migration,unit,integration,devops"
 }
@@ -144,7 +144,7 @@ setup_frontend_env() {
 
 @test "frontend_build_admin: runs full admin build chain" {
     setup_frontend_env
-    run tool_frontend_build_admin '{}'
+    run dispatch_tool_call tool_frontend_build_admin '{}'
     assert_success
     assert_output --partial "bin/console bundle:dump"
     assert_output --partial "bin/console feature:dump"
@@ -155,7 +155,7 @@ setup_frontend_env() {
 
 @test "frontend_build_storefront: runs full storefront build chain" {
     setup_frontend_env
-    run tool_frontend_build_storefront '{}'
+    run dispatch_tool_call tool_frontend_build_storefront '{}'
     assert_success
     assert_output --partial "bin/console bundle:dump"
     assert_output --partial "bin/console feature:dump"
@@ -174,7 +174,7 @@ setup_plugin_env() {
 
 @test "plugin_create: runs create + refresh + install --activate" {
     setup_plugin_env
-    run tool_plugin_create '{"plugin_name": "SwagExample", "plugin_namespace": "SwagExample"}'
+    run dispatch_tool_call tool_plugin_create '{"plugin_name": "SwagExample", "plugin_namespace": "SwagExample"}'
     assert_success
     assert_output --partial "bin/console plugin:create \"SwagExample\" \"SwagExample\""
     assert_output --partial "bin/console plugin:refresh"
@@ -183,7 +183,7 @@ setup_plugin_env() {
 
 @test "plugin_create: fails without plugin_name" {
     setup_plugin_env
-    run tool_plugin_create '{"plugin_namespace": "SwagExample"}'
+    run dispatch_tool_call tool_plugin_create '{"plugin_namespace": "SwagExample"}'
     assert_failure
     assert_output "Error: 'plugin_name' parameter is required"
 }
@@ -192,7 +192,7 @@ setup_plugin_env() {
     setup_plugin_env
     local args
     args=$'{"plugin_name": "SwagExample", "plugin_namespace": "Swag\'Example"}'
-    run tool_plugin_create "${args}"
+    run dispatch_tool_call tool_plugin_create "${args}"
     assert_failure
     assert_output --partial "Refusing to run: plugin_namespace"
     assert_output --partial "contains a single quote"
@@ -207,7 +207,7 @@ setup_plugin_env() {
         esac
         return 0
     }
-    run tool_plugin_create '{"plugin_name": "SwagExample", "plugin_namespace": "SwagExample"}'
+    run dispatch_tool_call tool_plugin_create '{"plugin_name": "SwagExample", "plugin_namespace": "SwagExample"}'
     assert_failure
     refute_output --partial "bin/console plugin:refresh"
     refute_output --partial "bin/console plugin:install"
@@ -215,7 +215,7 @@ setup_plugin_env() {
 
 @test "plugin_setup: runs refresh + install --activate" {
     setup_plugin_env
-    run tool_plugin_setup '{"plugin_name": "SwagCommercial"}'
+    run dispatch_tool_call tool_plugin_setup '{"plugin_name": "SwagCommercial"}'
     assert_success
     assert_output --partial "bin/console plugin:refresh"
     assert_output --partial "bin/console plugin:install \"SwagCommercial\" --activate"
@@ -223,16 +223,67 @@ setup_plugin_env() {
 
 @test "plugin_setup: fails without plugin_name" {
     setup_plugin_env
-    run tool_plugin_setup '{}'
+    run dispatch_tool_call tool_plugin_setup '{}'
     assert_failure
     assert_output "Error: 'plugin_name' parameter is required"
 }
 
 @test "plugin_setup: refuses a plugin_name that is not PascalCase" {
     setup_plugin_env
-    run tool_plugin_setup '{"plugin_name": "SwagExample; id"}'
+    run dispatch_tool_call tool_plugin_setup '{"plugin_name": "SwagExample; id"}'
     assert_failure
     assert_output "Error: plugin_name must be PascalCase (e.g., SwagExample)"
+}
+
+# ============================================================================
+# before-tool hook, through the vendored SDK's dispatch
+# ============================================================================
+
+# Dispatch one tools/call through the vendored SDK's handle_tools_call against
+# the lifecycle server's modules, sourced in the order server.sh sources them,
+# with no configuration loaded. exec_command is stubbed to print the
+# environment the tool runs in instead of running anything.
+# Args: $1 = tool name, $2 = arguments JSON
+# Outputs (through run): the response's result object as compact JSON
+_dispatch_without_config() {
+    local script="${BATS_TEST_TMPDIR}/dispatch.sh"
+    cat > "${script}" <<'SCRIPT'
+set -uo pipefail
+plugin_dir="$1" tool="$2" args="$3" work_dir="$4"
+set --
+SCRIPT_DIR="${plugin_dir}/mcp-server-lifecycle"
+SHARED_DIR="${plugin_dir}/shared"
+MCP_CONFIG_FILE="${SCRIPT_DIR}/config.json"
+MCP_TOOLS_LIST_FILE="${SCRIPT_DIR}/tools.json"
+MCP_LOG_FILE="${work_dir}/server.log"
+PROJECT_ROOT="${work_dir}"
+CONFIG_PREFIX="php-tooling"
+LIFECYCLE_HAS_CONFIG="false"
+export SCRIPT_DIR SHARED_DIR MCP_CONFIG_FILE MCP_TOOLS_LIST_FILE MCP_LOG_FILE PROJECT_ROOT CONFIG_PREFIX LIFECYCLE_HAS_CONFIG
+source "${SHARED_DIR}/mcpserver_core.sh"
+source "${SHARED_DIR}/config.sh"
+source "${SHARED_DIR}/environment.sh"
+for lib in "${SCRIPT_DIR}"/lib/*.sh; do
+    source "${lib}"
+done
+exec_command() { printf 'ran in %s: %s\n' "${LINT_ENV}" "$1"; }
+params=$(jq -nc --arg name "${tool}" --argjson arguments "${args}" '{name: $name, arguments: $arguments}')
+response=$(handle_tools_call 1 "${params}")
+jq -c '.result' <<< "${response}"
+SCRIPT
+    run bash "${script}" "${PLUGIN_DIR}" "$1" "$2" "${BATS_TEST_TMPDIR}"
+}
+
+@test "before-tool hook: an unresolvable environment refuses the call before the tool runs" {
+    _dispatch_without_config "database_install" '{}'
+    assert_success
+    assert_output '{"content":[{"type":"text","text":"Error executing database_install: Error: no .mcp-php-tooling.json config found and no '"'"'environment'"'"' argument passed. Provide an environment argument (native, docker, docker-compose, vagrant, ddev) or install the dev-tooling plugin and run its setting-up skill."}],"isError":true}'
+}
+
+@test "before-tool hook: the environment it resolves from the arguments reaches the tool" {
+    _dispatch_without_config "testdb_prepare" '{"environment": "native"}'
+    assert_success
+    assert_output '{"content":[{"type":"text","text":"ran in native: FORCE_INSTALL=true vendor/bin/phpunit --group=none --testsuite migration,unit,integration,devops"}],"isError":false}'
 }
 
 # ============================================================================

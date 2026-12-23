@@ -27,6 +27,10 @@ setup() {
 JSON
     log() { :; }
     CALLS_FILE="${BATS_TEST_TMPDIR}/calls.log"
+    # The per-call directory the SDK gives every tool call; the npm script
+    # probe keeps its stderr there.
+    export MCP_CALL_TMPDIR="${BATS_TEST_TMPDIR}/call-tmp"
+    mkdir -p "${MCP_CALL_TMPDIR}"
     source "${PLUGIN_DIR}/shared/environment.sh"
     source "${PLUGIN_DIR}/shared/js_paths.sh"
     source "${PLUGIN_DIR}/shared/scope.sh"

@@ -39,7 +39,8 @@ teardown() {
 }
 
 # Sources one server's shared modules and lib files fresh in an isolated
-# process, calls the given tool with project_root set to WORKTREE_ROOT, and
+# process, calls the given tool with project_root set to WORKTREE_ROOT — behind
+# the server's before-tool hook, in the same shell, as the SDK runs it — and
 # captures the shell's cwd at the moment the (stubbed) command would run — the
 # same signal scope_php_tools.bats uses for SCOPE_CWD, applied to the cd
 # worktree_resolve_root performs. A generated script file rather than an
@@ -62,6 +63,9 @@ PLUGIN_DIR=$(printf '%q' "${PLUGIN_DIR}")
 CONFIG_PREFIX="js-tooling"
 JS_CONTEXT=$(printf '%q' "${js_context}")
 CALLS_FILE=$(printf '%q' "${calls_file}")
+MCP_CALL_TMPDIR=$(printf '%q' "${BATS_TEST_TMPDIR}/call-tmp")
+export MCP_CALL_TMPDIR
+mkdir -p "\${MCP_CALL_TMPDIR}"
 log() { :; }
 source "\${PLUGIN_DIR}/shared/config.sh"
 source "\${PLUGIN_DIR}/shared/environment.sh"
@@ -109,9 +113,10 @@ BODY
         printf 'source "%s/%s/lib/%s"\n' "${PLUGIN_DIR}" "${server_dir}" "${lib}" >> "${script}"
     done
     # The tool's own output and exit status follow the calls log, after a
-    # separator line.
+    # separator line. A refusing hook's output stands in for the tool's.
     {
-        printf 'tool_code=0\n%s %q > %q || tool_code=$?\n' "${tool_fn}" "${json_args}" "${calls_file}.out"
+        printf 'tool_code=0\nif mcp_before_tool_call %q %q > %q 2>&1; then\n' "${tool_fn#tool_}" "${json_args}" "${calls_file}.out"
+        printf '    %s %q > %q || tool_code=$?\nelse\n    tool_code=$?\nfi\n' "${tool_fn}" "${json_args}" "${calls_file}.out"
         # shellcheck disable=SC2016  # ${CALLS_FILE} must expand in the generated script when it runs, not here
         printf 'cat -- "${CALLS_FILE}"\n'
         # shellcheck disable=SC2016  # ${tool_code} must expand in the generated script when it runs, not here

@@ -2,7 +2,7 @@
 # Rector refactoring tool implementation for MCP server
 
 set -euo pipefail
-shopt -s inherit_errexit 2>/dev/null || true  # Bash 4.4+
+shopt -s inherit_errexit
 
 # _refuse_linebreak_args <json args>
 # A line break inside a string value bypasses the downstream shell-hostile-char
@@ -121,7 +121,7 @@ _rector_fix_script() {
 tool_rector_fix() {
     local args="$1"
 
-    worktree_enter "${args}" || return 1
+    worktree_root_banner
 
     _refuse_linebreak_args "${args}" || return 1
 
@@ -171,7 +171,7 @@ tool_rector_fix() {
 tool_rector_check() {
     local args="$1"
 
-    worktree_enter "${args}" || return 1
+    worktree_root_banner
 
     _refuse_linebreak_args "${args}" || return 1
 

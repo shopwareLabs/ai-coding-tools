@@ -12,13 +12,11 @@
 # tree's classes.
 
 set -euo pipefail
-shopt -s inherit_errexit 2>/dev/null || true
+shopt -s inherit_errexit
 
 # tool_worktree_prepare - MCP tool function
 tool_worktree_prepare() {
-    local args="${1:-}"
-
-    worktree_enter "${args}" || return 1
+    worktree_root_banner
 
     # Deliberately no scope resolution and no worktree_assert_dependencies:
     # this tool installs what that gate demands, at the directory the gate

@@ -7,7 +7,7 @@
 tool_vite_build() {
     local args="$1"
 
-    worktree_enter "${args}" || return 1
+    worktree_root_banner
 
     resolve_core_scope "${args}" || return 1
 
