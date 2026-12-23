@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- **The schema checks `plugin_name`.** `plugin_create` and `plugin_setup` declare `plugin_name` with the pattern `^[A-Z][a-zA-Z0-9]+(?![\s\S])`, and the vendored handler refuses a value that does not match with `Invalid value(s): plugin_name="<value>" does not match pattern ^[A-Z][a-zA-Z0-9]+(?![\s\S]).` before the tool runs. The tools refused such a value themselves with `Error: plugin_name must be PascalCase (e.g., SwagExample)`, and an empty one with `Error: 'plugin_name' parameter is required`. A value ending in a newline passed both checks, and the tools ran it as the name without the newline. Both checks are removed. The pattern ends in a lookahead instead of `$` because `$` in the handler's `jq` regex also matches before a trailing newline.
+
+### BREAKING CHANGE
+- **Every lifecycle tool refuses a parameter its schema does not declare.** Each `inputSchema` in `mcp-server-lifecycle/tools.json` sets `additionalProperties: false`, so the vendored handler refuses such a call with `Unknown parameter(s): <name>. Allowed parameters: <list>.` before the tool runs. An undeclared parameter was ignored.
+
 ## [1.4.1] - 2026-10-07
 
 ### Changed

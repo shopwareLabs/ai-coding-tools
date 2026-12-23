@@ -32,7 +32,8 @@ _run_plugin_steps() {
 # Globals:
 #   Reads the environment resolve_lifecycle_env resolves.
 # Arguments:
-#   $1 - tool arguments as JSON: plugin_name, plugin_namespace, and the
+#   $1 - tool arguments as JSON: plugin_name, which the inputSchema's pattern
+#        has already limited to PascalCase, plugin_namespace, and the
 #        environment arguments resolve_lifecycle_env reads
 # Outputs:
 #   Each step's output on stdout, or the message naming why the call was
@@ -50,17 +51,8 @@ tool_plugin_create() {
     plugin_name=$(echo "${args}" | jq -r '.plugin_name // empty' 2>/dev/null)
     plugin_namespace=$(echo "${args}" | jq -r '.plugin_namespace // empty' 2>/dev/null)
 
-    if [[ -z "${plugin_name}" ]]; then
-        echo "Error: 'plugin_name' parameter is required"
-        return 1
-    fi
     if [[ -z "${plugin_namespace}" ]]; then
         echo "Error: 'plugin_namespace' parameter is required"
-        return 1
-    fi
-
-    if [[ ! "${plugin_name}" =~ ^[A-Z][a-zA-Z0-9]+$ ]]; then
-        echo "Error: plugin_name must be PascalCase (e.g., SwagExample)"
         return 1
     fi
 
@@ -82,7 +74,8 @@ tool_plugin_create() {
 # Globals:
 #   Reads the environment resolve_lifecycle_env resolves.
 # Arguments:
-#   $1 - tool arguments as JSON: plugin_name, and the environment arguments
+#   $1 - tool arguments as JSON: plugin_name, which the inputSchema's pattern
+#        has already limited to PascalCase, and the environment arguments
 #        resolve_lifecycle_env reads
 # Outputs:
 #   Each step's output on stdout, or the message naming why the call was
@@ -98,16 +91,6 @@ tool_plugin_setup() {
 
     local plugin_name
     plugin_name=$(echo "${args}" | jq -r '.plugin_name // empty' 2>/dev/null)
-
-    if [[ -z "${plugin_name}" ]]; then
-        echo "Error: 'plugin_name' parameter is required"
-        return 1
-    fi
-
-    if [[ ! "${plugin_name}" =~ ^[A-Z][a-zA-Z0-9]+$ ]]; then
-        echo "Error: plugin_name must be PascalCase (e.g., SwagExample)"
-        return 1
-    fi
 
     log "INFO" "plugin_setup: name=${plugin_name}"
 

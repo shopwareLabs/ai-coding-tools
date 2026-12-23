@@ -39,7 +39,8 @@
             "description": "Update lockfiles instead of installing from them. Use after bumping versions in composer.json / package.json. Applies to whichever of composer, administration, storefront are enabled.",
             "default": false
           }
-        }
+        },
+        "additionalProperties": false
       }
     },
     {
@@ -61,7 +62,8 @@
             "type": "string",
             "description": "Path to docker-compose file"
           }
-        }
+        },
+        "additionalProperties": false
       }
     },
     {
@@ -83,7 +85,8 @@
             "type": "string",
             "description": "Path to docker-compose file"
           }
-        }
+        },
+        "additionalProperties": false
       }
     },
     {
@@ -105,7 +108,8 @@
             "type": "string",
             "description": "Path to docker-compose file"
           }
-        }
+        },
+        "additionalProperties": false
       }
     },
     {
@@ -127,7 +131,8 @@
             "type": "string",
             "description": "Path to docker-compose file"
           }
-        }
+        },
+        "additionalProperties": false
       }
     },
     {
@@ -149,7 +154,8 @@
             "type": "string",
             "description": "Path to docker-compose file"
           }
-        }
+        },
+        "additionalProperties": false
       }
     },
     {
@@ -173,14 +179,16 @@
           },
           "plugin_name": {
             "type": "string",
-            "description": "PascalCase plugin name (e.g., SwagCommercial)"
+            "pattern": "^[A-Z][a-zA-Z0-9]+(?![\\s\\S])",
+            "description": "PascalCase plugin name (e.g., SwagCommercial): an uppercase letter followed by one or more letters or digits"
           },
           "plugin_namespace": {
             "type": "string",
             "description": "PascalCase plugin namespace (e.g., SwagCommercial)"
           }
         },
-        "required": ["plugin_name", "plugin_namespace"]
+        "required": ["plugin_name", "plugin_namespace"],
+        "additionalProperties": false
       }
     },
     {
@@ -204,10 +212,12 @@
           },
           "plugin_name": {
             "type": "string",
-            "description": "Plugin technical name (e.g., SwagCommercial)"
+            "pattern": "^[A-Z][a-zA-Z0-9]+(?![\\s\\S])",
+            "description": "Plugin technical name in PascalCase (e.g., SwagCommercial): an uppercase letter followed by one or more letters or digits"
           }
         },
-        "required": ["plugin_name"]
+        "required": ["plugin_name"],
+        "additionalProperties": false
       }
     }
   ]

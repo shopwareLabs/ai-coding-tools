@@ -148,7 +148,7 @@ BATS tests are in `plugin-tests/shopware-env/`:
 
 | Test File               | Coverage                                                                 |
 |-------------------------|--------------------------------------------------------------------------|
-| `lifecycle_tools.bats`  | Tool command construction for all 8 tools across environments            |
+| `lifecycle_tools.bats`  | Tool command construction for all 8 tools across environments, `tools.json` refusals |
 | `config_fallback.bats`  | Config-wins resolution, arg fallback, missing config handling            |
 | `session_start.bats`    | SessionStart hook output, enforcement toggle                             |
 | `hook_enforcement.bats` | PreToolUse blocking patterns (composer, npm, bin/console commands)       |
@@ -163,7 +163,7 @@ Run tests:
 | Task                                | File                                         | Key Concepts                                          |
 |-------------------------------------|----------------------------------------------|-------------------------------------------------------|
 | Add a new lifecycle tool            | `mcp-server-lifecycle/lib/<tool>.sh`         | `tool_<name>()`, `resolve_lifecycle_env()`, `exec_command()` |
-| Register new tool schema            | `mcp-server-lifecycle/tools.json`            | JSON Schema Draft 7, `inputSchema`                    |
+| Register new tool schema            | `mcp-server-lifecycle/tools.json`            | JSON Schema Draft 7, `inputSchema`, `additionalProperties: false` |
 | Edit SessionStart prompt            | `hooks/prompts/mcp-tool-directives.md`       | Plain markdown, read by `session-start.sh`            |
 | Add blocked bash pattern            | `hooks/scripts/check-lifecycle-tools.sh`     | `block_tool()`, grep regex pattern                    |
 | Modify shared hook logic            | `hooks/scripts/lib/common.sh`                | `parse_hook_input()`, `load_mcp_config()`, `block_tool()` |
