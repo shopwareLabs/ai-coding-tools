@@ -224,6 +224,12 @@ setup_plugin_env() {
     assert_output --partial "Unknown parameter(s): enviroment"
 }
 
+@test "lifecycle schema: plugin_create without plugin_name is refused" {
+    run validate_lifecycle_call "plugin_create" '{"plugin_namespace": "SwagExample"}'
+    assert_failure
+    assert_output --partial "Missing required parameter(s): plugin_name"
+}
+
 @test "lifecycle schema: plugin_setup without plugin_name is refused" {
     run validate_lifecycle_call "plugin_setup" '{"environment": "native"}'
     assert_failure
@@ -243,12 +249,18 @@ bats_test_function --description "lifecycle schema: plugin_create refuses a plug
 bats_test_function --description "lifecycle schema: plugin_setup refuses a plugin_name with a lowercase start" \
     -- assert_plugin_name_refused plugin_setup '{"plugin_name": "swagExample"}'
 
+bats_test_function --description "lifecycle schema: plugin_create refuses a plugin_name holding a shell metacharacter" \
+    -- assert_plugin_name_refused plugin_create '{"plugin_name": "SwagExample; id", "plugin_namespace": "SwagExample"}'
+
 bats_test_function --description "lifecycle schema: plugin_setup refuses a plugin_name holding a shell metacharacter" \
     -- assert_plugin_name_refused plugin_setup '{"plugin_name": "SwagExample; id"}'
 
 # jq's `$` also matches before a trailing newline; the pattern's end anchor must not.
 bats_test_function --description "lifecycle schema: plugin_setup refuses a plugin_name ending in a newline" \
     -- assert_plugin_name_refused plugin_setup '{"plugin_name": "SwagExample\n"}'
+
+bats_test_function --description "lifecycle schema: plugin_create refuses a plugin_name ending in a newline" \
+    -- assert_plugin_name_refused plugin_create '{"plugin_name": "SwagExample\n", "plugin_namespace": "SwagExample"}'
 
 @test "lifecycle schema: plugin_create accepts a PascalCase plugin_name" {
     run validate_lifecycle_call "plugin_create" '{"plugin_name": "SwagCommercial", "plugin_namespace": "SwagCommercial"}'
