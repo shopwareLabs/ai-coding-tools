@@ -19,7 +19,8 @@
 #           A server that started unbound (launch.sh) also needs LAUNCH_MODE,
 #           LAUNCH_PLUGIN_ROOT, LAUNCH_SERVER_NAME,
 #           launch_path_in_plugin_root() and launch_anchor_config_override();
-#           one sourced without launch.sh is bound.
+#           one sourced without launch.sh is bound. Sources relative_path.sh
+#           itself, for worktree_relink_command().
 #
 # Public:
 #   worktree_state_init           - create the state file; once, from server.sh
@@ -41,6 +42,8 @@
 
 set -euo pipefail
 shopt -s inherit_errexit 2>/dev/null || true  # Bash 4.4+
+
+source "$(dirname "${BASH_SOURCE[0]}")/relative_path.sh"
 
 # The launch root is the effective root until a call resolves otherwise.
 WORKTREE_EFFECTIVE_ROOT="${PROJECT_ROOT:-}"
@@ -975,9 +978,18 @@ _worktree_validate_root() {
     # module never performs, so the call is refused and the remediation named
     # instead. Under native the command runs on the host, where the pointer
     # resolves.
+    #
+    # The remediation rewrites the ".git" file only, never the back-pointer:
+    # git sets extensions.relativeWorktrees in the repository's config as soon
+    # as it writes a relative back-pointer (`worktree repair` with
+    # worktree.useRelativePaths), and libgit2 releases before 1.9.4, such as
+    # the one gitstatusd pins, refuse to open a repository carrying that
+    # extension. Plain `worktree repair` writes the pointer absolute again.
     if [[ "${linkage}" == "absolute" ]] && _env_is_container_environment "${environment}"; then
         worktree_release_owned_temp
-        WORKTREE_VALIDATION_MESSAGE="Refusing to run against \"${root}\": its \".git\" file carries an absolute gitdir pointer, which names a host path that does not exist inside a container. Relink it with \`git -c worktree.useRelativePaths=true worktree repair $(shell_quote_arg "${root}")\`, which needs git 2.48 or newer."
+        local relink_command
+        relink_command=$(worktree_relink_command "${root}" "${effective_gitdir}") || relink_command=""
+        WORKTREE_VALIDATION_MESSAGE="Refusing to run against \"${root}\": its \".git\" file carries an absolute gitdir pointer, which names a host path that does not exist inside a container. Relink it with \`${relink_command}\`. Never relink with \`git worktree repair\`: without worktree.useRelativePaths it writes the pointer absolute again, and with it git also sets extensions.relativeWorktrees in the repository's config, which libgit2 releases before 1.9.4, such as the one gitstatusd pins, cannot open."
         return 1
     fi
 

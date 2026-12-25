@@ -10,6 +10,14 @@
 
 set -euo pipefail
 
+# A module that cannot be sourced leaves the session untouched rather than
+# failing the hook, as the exit code contract above promises.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || exit 0
+# shellcheck source=../../shared/environment.sh
+source "${SCRIPT_DIR}/../../shared/environment.sh" || exit 0
+# shellcheck source=../../shared/relative_path.sh
+source "${SCRIPT_DIR}/../../shared/relative_path.sh" || exit 0
+
 INPUT=$(cat)
 
 # One jq process for the whole input. Every subprocess counts against the hook
@@ -61,8 +69,9 @@ case "$TOOL_NAME" in
             # worktree.useRelativePaths — and the servers refuse an absolute
             # pointer under every container environment. This hook reads no
             # config, so the line names those environments instead of checking
-            # one. Naming the repair here saves the session the refusal
-            # round-trip on its first tool call.
+            # one. Naming the relink here saves the session the refusal
+            # round-trip on its first tool call. It rewrites the ".git" file
+            # only, for the reason the refusal in shared/worktree.sh gives.
             GITDIR_LINE=""
             if [[ -f "${WORKTREE_PATH}/.git" ]]; then
                 # `read` populates the variable and still returns 1 at EOF on a
@@ -73,7 +82,13 @@ case "$TOOL_NAME" in
             fi
             case "$GITDIR_LINE" in
                 "gitdir: /"*)
-                    MESSAGE="${MESSAGE} This worktree's \".git\" file carries an absolute gitdir pointer, which the dev-tooling servers refuse under the docker, docker-compose, vagrant and ddev environments (native accepts it); under those, relink it first with \`git -c worktree.useRelativePaths=true worktree repair \"${WORKTREE_PATH}\"\` (needs git 2.48 or newer)."
+                    GITDIR_TARGET="${GITDIR_LINE#gitdir: }"
+                    MESSAGE="${MESSAGE} This worktree's \".git\" file carries an absolute gitdir pointer, which the dev-tooling servers refuse under the docker, docker-compose, vagrant and ddev environments (native accepts it)"
+                    if RELINK_COMMAND=$(worktree_relink_command "${WORKTREE_PATH}" "${GITDIR_TARGET}"); then
+                        MESSAGE="${MESSAGE}; under those, relink it first with \`${RELINK_COMMAND}\`. Never relink with \`git worktree repair\`: without worktree.useRelativePaths it writes the pointer absolute again, and with it git also sets extensions.relativeWorktrees in the repository's config, which libgit2 releases before 1.9.4, such as the one gitstatusd pins, cannot open."
+                    else
+                        MESSAGE="${MESSAGE}, and the git directory it names, \"${GITDIR_TARGET}\", does not exist, so no relink applies; recreate the worktree with \`git worktree add\`."
+                    fi
                     ;;
             esac
 

@@ -43,6 +43,7 @@ plugins/dev-tooling/
 │   ├── launch.sh                      # Launch mode: bound, or unbound when the host started the server in this plugin's own directory (dev-tooling-owned, not templated)
 │   ├── environment.sh                 # Environment detection, PHP & JS command wrapping, argument quoting, path guards, environment-side path mapping, noise filtering
 │   ├── worktree.sh                    # Per-call root resolution and worktree validation: worktree_enter(), set_project_root, cwd (dev-tooling-owned, not templated)
+│   ├── relative_path.sh               # relative_path_between(): pure-bash relative path, for the worktree relink command (dev-tooling-owned, not templated)
 │   ├── server_run.sh                  # Shared server tail: run_mcp_server() call and why it is not isolated in a subshell (dev-tooling-owned, not templated)
 │   ├── js_paths.sh                    # JS path-scoped runs: local-binary probe, second-config check, package-path rebase, directory patterns, ddev glob/directory refusal (dev-tooling-owned, not templated)
 │   ├── scope.sh                       # Scope resolution: resolve_scope(), scope_get_tool_field()
